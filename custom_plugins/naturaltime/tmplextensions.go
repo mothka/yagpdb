@@ -32,8 +32,8 @@ type Plugin struct{}
 
 func (p *Plugin) PluginInfo() *common.PluginInfo {
 	return &common.PluginInfo{
-		Name:     "Natural Time Parser",
-		SysName:  "naturaltime",
+		Name:     "Custom Natural Time Parser",
+		SysName:  "custom_naturaltime",
 		Category: common.PluginCategoryMisc,
 	}
 }
