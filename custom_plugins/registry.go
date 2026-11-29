@@ -3,8 +3,10 @@ package custom_plugins
 
 import (
 	"github.com/botlabs-gg/yagpdb/v2/custom_plugins/naturaltime"
+	"github.com/botlabs-gg/yagpdb/v2/custom_plugins/sesh_functions"
 )
 
 func RegisterPlugins() {
 	naturaltime.RegisterPlugin()
+	sesh_functions.RegisterPlugin()
 }

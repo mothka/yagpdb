@@ -1,0 +1,46 @@
+{
+  "name": "Weekly Game Night",
+  "channel_id": "123456789012345678",
+  "description": "Join us for a community game night!",
+  "timezone": "America/New_York",
+  "duration": 7200,
+  "hide_attendees": false,
+  "rsvp_lock_before": 3600,
+  "rsvp_options": {
+    "name": "Attendance",
+    "custom_options": [
+      {
+        "emoji": "✅",
+        "name": "Going",
+        "has_reminders": true
+      },
+      {
+        "emoji": "❓",
+        "name": "Maybe",
+        "has_reminders": true
+      },
+      {
+        "emoji": "❌",
+        "name": "Not Going",
+        "has_reminders": false,
+        "do_not_apply_attendee_role": true
+      }
+    ],
+    "allow_multiple_rsvps": false
+  },
+  "custom_notifications": [
+    {
+      "fire_before": 3600,
+      "message_title": "$EventName starts in one hour",
+      "message_description": "Join us on $DT_Weekday, $DT_DateLong at $DT_Time $DT_TimezoneShort. Choose your RSVP option if you have not already.",
+      "desired_channel_id": "123456789012345678"
+    }
+  ],
+  "mirror_to_native_event": true,
+  "native_event_data": {
+    "location": {
+      "type": "event_link"
+    },
+    "custom_description": "Use the Sesh event link to join the event."
+  }
+}
