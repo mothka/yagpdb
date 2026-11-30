@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/url"
 	"reflect"
@@ -255,7 +256,8 @@ type Context struct {
 
 	IsPremium bool
 
-	RegexCache map[string]*regexp.Regexp
+	RegexCache       map[string]*regexp.Regexp
+	regexProgramSize int
 
 	CurrentFrame *ContextFrame
 
@@ -1207,6 +1209,11 @@ func (d Dict) Set(key any, value any) (string, error) {
 	return "", nil
 }
 
+func (d Dict) Merge(d2 Dict) string {
+	maps.Copy(d, d2)
+	return ""
+}
+
 func (d Dict) Get(key any) any {
 	out, ok := d[key]
 	if !ok {
@@ -1270,6 +1277,11 @@ func (d SDict) Get(key string) any {
 
 func (d SDict) Del(key string) string {
 	delete(d, key)
+	return ""
+}
+
+func (d SDict) Merge(d2 SDict) string {
+	maps.Copy(d, d2)
 	return ""
 }
 
