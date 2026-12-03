@@ -1,6 +1,6 @@
 # Per-server Sesh event templates
 
-Create one folder per Discord server, named with its numeric guild ID:
+One folder per Discord server, named with its numeric guild ID:
 
 ```text
 templates/
@@ -11,111 +11,65 @@ templates/
     community_meeting.json
 ```
 
-This archive includes `SERVER_ID_HERE/weekly_game_night.json` as an example.
-Rename `SERVER_ID_HERE` to the real Discord server (guild) ID before using it.
+`SERVER_ID_HERE/weekly_game_night.json` is an example. Rename the folder to your
+guild ID before using it.
 
-Call a template by its filename, without `.json`:
+Select a template by file name without `.json`:
 
 ```gotemplate
 {{ $event := createSeshEvent (sdict
     "template" "weekly_game_night"
     "name" "Friday Game Night"
-    "start_time" (parseNaturalTime "Friday at 8PM")
-    "channel_id" "123456789012345678"
+    "start_time" (parseNaturalTime "Friday at 8PM EST")
+    "channel_id" .Channel.ID
 ) }}
 ```
 
-The selected file is read from `templates/<current guild ID>/<template name>.json`.
-Values in the custom-command sdict override values from the JSON template.
-Nested objects (for example `native_event_data`) are merged recursively; arrays
-are replaced by the command value. Template names may contain letters, numbers,
-underscores, and hyphens, and may not contain path separators.
+The file is read from `<templates root>/<current guild ID>/<name>.json`, so a
+server can only ever load its own templates. Names are 1-64 characters: letters,
+digits, `_` and `-`, starting with a letter or digit. Template files are limited
+to 256 KiB.
 
-The default template directory is relative to YAGPDB's working directory:
-`custom_plugins/sesh_functions/templates`. Set `SESH_TEMPLATES_DIR` to an
-absolute or relative directory to override it.
+Template values are defaults; command values override them. Nested objects
+(for example `native_event_data`) merge recursively; arrays (for example
+`custom_notifications`) are replaced as a whole. A command can set
+`"mirror_to_native_event" false` to switch off mirroring a template enables.
 
-## Command-facing options
+## Where the templates root is
 
-- `duration`: seconds, converted to Sesh API milliseconds. Example: `7200` is
-  two hours.
-- `rsvp_lock_before`: seconds before the event start to lock RSVP changes.
-  The helper converts this to Sesh's API-only `rsvp_lock_before_ms` field.
-  Example: `3600` locks RSVPs one hour before the event.
-- `custom_notifications`: up to five notification objects. Each uses
-  `fire_before` in seconds, plus `message_title`, `message_description`,
-  `user_mention_ids`, `role_mention_ids`, and `desired_channel_id`. The helper
-  converts each `fire_before` to the API's `fire_before_ms` and sends them as
-  `server_reminders`.
-- `mirror_to_native_event`: boolean. Defaults to `false`. When `true`, the
-  `native_event_data` sdict is required and is forwarded to Sesh. When `false`,
-  `native_event_data` is omitted.
-- `template`: optional template filename without `.json`; this is a local
-  YAGPDB template selector and is not sent to Sesh.
+1. `SESH_TEMPLATES_DIR`, if set.
+2. `custom_plugins/sesh_functions/templates` relative to the working directory.
+3. The same path relative to the executable.
 
-## Notification object example
+In the Docker image the templates are copied to
+`/app/custom_plugins/sesh_functions/templates`. To change them without
+rebuilding, bind-mount a host folder there (or set `SESH_TEMPLATES_DIR`). Files
+are re-read on every call; no restart is needed.
 
-```gotemplate
-"custom_notifications" (cslice
-    (sdict
-        "fire_before" 3600
-        "message_title" "Starting in one hour"
-        "message_description" "The event starts soon."
-        "role_mention_ids" (cslice "111111111111111111")
-        "desired_channel_id" "222222222222222222"
-    )
-)
-```
+## Same options as the command
 
-The Sesh API allows up to five server reminders. A notification must have a
-non-empty title or description. Sesh's manual also documents the configured
-channel, timing, message, and mention behavior.
+Use the same keys as in `createSeshEvent`, in the same units (seconds, not
+milliseconds):
 
-### Placeholders in custom-command notifications
+- `duration`, `rsvp_lock_before`: seconds.
+- `custom_notifications`: up to 5, each with `fire_before` (seconds),
+  `message_title` (max 256), `message_description` (max 2000), `user_mention_ids`,
+  `role_mention_ids`, `desired_channel_id`.
+- `mirror_to_native_event` and `native_event_data` (`location.type` is one of
+  `event_link`, `voice_channel`, `stage_channel`, `elsewhere`).
+- `template` itself is local to YAGPDB and is never sent to Sesh.
 
-Use the registered `sesh`-prefixed template functions in notification text.
-For example, `seshEventName` emits the literal `$EventName`, and
-`seshDT_Time` emits `$DT_Time`. `seshPlaceholder "EventName"` can emit any
-placeholder token by name. Sesh expands these tokens when it sends the
-notification. JSON templates can contain literal `$EventName`-style strings.
+Discord IDs in JSON should be strings (`"123456789012345678"`). JSON numbers
+beyond 2^53 lose precision in many tools, so avoid them.
 
-## Native Discord scheduled event example
+Write Sesh placeholders directly in JSON strings (`"$EventName starts soon"`);
+templates are plain JSON, not YAGPDB templates. Placeholders work in
+notification text, `thread_settings.name` and `native_event_data.custom_description`.
+Never put API tokens in these files.
 
-```gotemplate
-"mirror_to_native_event" true
-"native_event_data" (sdict
-    "location" (sdict "type" "voice_channel" "value" "333333333333333333")
-    "custom_description" "Join the voice channel for this event."
-    "image_url" "https://example.com/event-banner.png"
-)
-```
+## Errors you may see
 
-Supported location types from the API are `event_link`, `voice_channel`,
-`stage_channel`, and `elsewhere`. `value` is required for voice/stage channels
-and custom text for `elsewhere`.
-
-## Deleting an event
-
-`deleteSeshEvent` accepts either the Discord event message ID or its message
-link. Example:
-
-```gotemplate
-{{ $deleted := deleteSeshEvent "1234567890123456789" }}
-{{/* Or: deleteSeshEvent "https://discord.com/channels/GUILD/CHANNEL/MESSAGE" */}}
-```
-
-When a link is supplied, its guild ID must match the current custom-command
-guild. A bare message ID is also valid; the server-scoped API token determines
-which guild Sesh acts on.
-
-## API token configuration
-
-Configure one token per guild where possible:
-
-```sh
-SESH_API_TOKEN_123456789012345678='sesh_g123456789012345678_your_secret_token'
-```
-
-`SESH_API_TOKEN` is accepted as a fallback for a single-guild deployment. The
-token's embedded guild ID is checked against the current guild. Keep API tokens
-out of templates and custom-command source.
+- `Sesh template "x" was not found for this server`: no `<guild ID>/x.json`.
+- `Sesh templates are not available on this bot host`: the templates root does
+  not exist; the bot log shows which path was checked.
+- `... must contain a JSON object`: the file is not valid JSON.
