@@ -228,8 +228,8 @@ func tmplRunCC(ctx *templates.Context) any {
 				currentStackDepth = currentStackDepthI.(int)
 			}
 
-			if currentStackDepth >= 2 {
-				return "", errors.New("Max nested immediate execCC calls reached (2)")
+			if currentStackDepth >= 5 {
+				return "", errors.New("Max nested immediate execCC calls reached (5)")
 			}
 
 			newCtx := templates.NewContext(ctx.GS, cs, ctx.MS)
