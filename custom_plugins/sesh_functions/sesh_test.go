@@ -149,11 +149,10 @@ func expectEncodeError(t *testing.T, input map[string]any, wantSubstring string)
 
 func writeTemplate(t *testing.T, root string, guildID int64, name, content string) {
 	t.Helper()
-	dir := filepath.Join(root, fmt.Sprint(guildID))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("%d_%s.json", guildID, name)), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -762,23 +761,45 @@ func TestTemplatesAreIsolatedByGuild(t *testing.T) {
 	}
 }
 
+func TestEachTemplateIsItsOwnFileNamedWithTheGuildID(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("SESH_TEMPLATES_DIR", root)
+	writeTemplate(t, root, testGuildID, "weeklyGameNight", `{"name":"Weekly","channel_id":"111111111111111111"}`)
+	writeTemplate(t, root, testGuildID, "movieNight", `{"name":"Movie","channel_id":"111111111111111111"}`)
+
+	for _, file := range []string{fmt.Sprintf("%d_weeklyGameNight.json", testGuildID), fmt.Sprintf("%d_movieNight.json", testGuildID)} {
+		if _, err := os.Stat(filepath.Join(root, file)); err != nil {
+			t.Fatalf("expected a flat template file %s: %v", file, err)
+		}
+	}
+	if got := mustEncode(t, map[string]any{"template": "weeklyGameNight", "start_time": testStart})["name"]; got != "Weekly" {
+		t.Fatalf("name = %v", got)
+	}
+	if got := mustEncode(t, map[string]any{"template": "movieNight", "start_time": testStart})["name"]; got != "Movie" {
+		t.Fatalf("name = %v", got)
+	}
+}
+
 func TestTemplateNamesRejectTraversalAndUnsafeNames(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("SESH_TEMPLATES_DIR", root)
-	// A file one level above the guild directory that traversal would reach.
+	// A file next to the template files that a traversal name such as ../escape
+	// would try to reach.
 	if err := os.WriteFile(filepath.Join(root, "escape.json"), []byte(`{"name":"escaped"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{
 		"../escape", "..", ".", "a/b", `a\b`, "/etc/passwd", "../../etc/passwd", ".hidden", "name.json", "with space",
 		"", "  ", "nul\x00byte", strings.Repeat("a", 65), "..%2fescape", "ünïcode", "-leading",
+		// Not camelCase: underscores, hyphens and a leading capital or digit.
+		"weekly_game_night", "movie-night", "Weekly", "1weekly",
 	} {
 		_, err := loadSeshEventTemplate(testGuildID, name)
 		if err == nil || !strings.Contains(err.Error(), "invalid Sesh template name") {
 			t.Errorf("template name %q should be rejected as invalid, got %v", name, err)
 		}
 	}
-	for _, name := range []string{"a", "weekly_game_night", "movie-night", "A1_b-2", strings.Repeat("a", 64)} {
+	for _, name := range []string{"a", "weeklyGameNight", "movieNight", "a1B2", strings.Repeat("a", 64)} {
 		if !seshTemplateNameRE.MatchString(name) {
 			t.Errorf("template name %q should be valid", name)
 		}
@@ -861,15 +882,15 @@ func TestTemplatesAreReadAtCallTime(t *testing.T) {
 }
 
 func TestShippedExampleTemplateProducesAValidRequest(t *testing.T) {
-	example, err := os.ReadFile(filepath.Join("templates", "SERVER_ID_HERE", "weekly_game_night.json"))
+	example, err := os.ReadFile(filepath.Join("templates", "SERVER_ID_HERE_weeklyGameNight.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
 	t.Setenv("SESH_TEMPLATES_DIR", root)
-	writeTemplate(t, root, testGuildID, "weekly_game_night", string(example))
+	writeTemplate(t, root, testGuildID, "weeklyGameNight", string(example))
 
-	decoded := mustEncode(t, map[string]any{"template": "weekly_game_night", "start_time": testStart})
+	decoded := mustEncode(t, map[string]any{"template": "weeklyGameNight", "start_time": testStart})
 	if got := number(t, decoded["duration"]); got != "7200000" {
 		t.Errorf("duration = %s", got)
 	}

@@ -65,7 +65,7 @@ var (
 	}
 	seshLimiter = newSeshRateLimiter(seshMaxRequestsPerMinute, seshRateLimitWindow)
 
-	seshTemplateNameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	seshTemplateNameRE    = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,63}$`)
 	seshDiscordIDRE       = regexp.MustCompile(`^[0-9]{1,20}$`)
 	seshPlaceholderNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
@@ -169,7 +169,7 @@ func registerSeshTemplateFuncs(ctx *templates.Context) {
 }
 
 // createSeshEvent creates an event through Sesh. The optional "template" key
-// loads a named JSON template from <templates root>/<guild ID>/<name>.json.
+// loads a named JSON template from <templates root>/<guild ID>_<name>.json.
 // Sesh, not YAGPDB, posts the event in the requested Discord channel.
 func createSeshEvent(reqCtx context.Context, guildID int64, input any) (templates.SDict, error) {
 	body, templateName, err := encodeSeshCreateEventRequest(guildID, input)
@@ -854,10 +854,11 @@ func formatSeshPlaceholder(name string) (string, error) {
 // Templates
 // ---------------------------------------------------------------------------
 
-// seshTemplatesRoot returns the directory that holds the per-guild template
-// folders. SESH_TEMPLATES_DIR wins. Otherwise the default location is looked up
-// relative to the working directory and then relative to the executable (the
-// Docker image runs /app/yagpdb with /app as the working directory).
+// seshTemplatesRoot returns the directory that holds the template files, one
+// <guild ID>_<name>.json file per template. SESH_TEMPLATES_DIR wins. Otherwise
+// the default location is looked up relative to the working directory and then
+// relative to the executable (the Docker image runs /app/yagpdb with /app as
+// the working directory).
 func seshTemplatesRoot() string {
 	if dir := strings.TrimSpace(os.Getenv(seshTemplatesDirEnv)); dir != "" {
 		return dir
@@ -880,11 +881,11 @@ func loadSeshEventTemplate(guildID int64, templateName string) (map[string]any, 
 	}
 	templateName = strings.TrimSpace(templateName)
 	if !seshTemplateNameRE.MatchString(templateName) {
-		return nil, fmt.Errorf("invalid Sesh template name %q; use 1-64 letters, numbers, underscores, or hyphens", templateName)
+		return nil, fmt.Errorf("invalid Sesh template name %q; use camelCase: 1-64 letters and numbers, starting with a lowercase letter", templateName)
 	}
 
 	root := seshTemplatesRoot()
-	path := filepath.Join(root, strconv.FormatInt(guildID, 10), templateName+".json")
+	path := filepath.Join(root, strconv.FormatInt(guildID, 10)+"_"+templateName+".json")
 	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

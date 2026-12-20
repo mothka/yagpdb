@@ -1,34 +1,35 @@
 # Per-server Sesh event templates
 
-One folder per Discord server, named with its numeric guild ID:
+One file per template, all in the same folder. Each file name starts with the
+Discord server's numeric guild ID, then `_`, then the template name:
 
 ```text
 templates/
-  123456789012345678/
-    weekly_game_night.json
-    movie_night.json
-  987654321098765432/
-    community_meeting.json
+  123456789012345678_weeklyGameNight.json
+  123456789012345678_movieNight.json
+  987654321098765432_communityMeeting.json
 ```
 
-`SERVER_ID_HERE/weekly_game_night.json` is an example. Rename the folder to your
-guild ID before using it.
+`guildID_weeklyGameNight.json` is an example. Replace `guildID` in
+the file name with your guild ID before using it.
 
-Select a template by file name without `.json`:
+Select a template by its name, which is the file name without the guild ID
+prefix and without `.json`:
 
 ```gotemplate
 {{ $event := createSeshEvent (sdict
-    "template" "weekly_game_night"
+    "template" "weeklyGameNight"
     "name" "Friday Game Night"
     "start_time" (parseNaturalTime "Friday at 8PM EST")
     "channel_id" .Channel.ID
 ) }}
 ```
 
-The file is read from `<templates root>/<current guild ID>/<name>.json`, so a
-server can only ever load its own templates. Names are 1-64 characters: letters,
-digits, `_` and `-`, starting with a letter or digit. Template files are limited
-to 256 KiB.
+The file is read from `<templates root>/<current guild ID>_<name>.json`, so a
+server can only ever load its own templates. Template names use camelCase:
+1-64 letters and digits, starting with a lowercase letter (`weeklyGameNight`,
+not `weekly_game_night`). Underscores and hyphens are not allowed, which keeps
+the guild ID prefix unambiguous. Template files are limited to 256 KiB.
 
 Template values are defaults; command values override them. Nested objects
 (for example `native_event_data`) merge recursively; arrays (for example
@@ -69,7 +70,8 @@ Never put API tokens in these files.
 
 ## Errors you may see
 
-- `Sesh template "x" was not found for this server`: no `<guild ID>/x.json`.
+- `Sesh template "x" was not found for this server`: no `<guild ID>_x.json` file.
 - `Sesh templates are not available on this bot host`: the templates root does
   not exist; the bot log shows which path was checked.
+- `invalid Sesh template name "x"`: the name is not camelCase (see above).
 - `... must contain a JSON object`: the file is not valid JSON.

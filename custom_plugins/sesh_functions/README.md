@@ -20,7 +20,7 @@ custom_plugins/
     README.md
     templates/
       README.md
-      SERVER_ID_HERE/weekly_game_night.json
+      SERVER_ID_HERE_weeklyGameNight.json
 ```
 
 `cmd/yagpdb/custom_plugins.go` keeps calling `custom_plugins.RegisterPlugins()`.
@@ -114,14 +114,14 @@ A `time.Duration` such as `(toDuration "2h")` is also accepted.
 `server_reminders`. Passing `server_reminders` directly is an error (it would
 bypass these checks).
 
-| Field | Notes |
-|---|---|
-| `fire_before` | Required. Seconds before the start; sent as `fire_before_ms`. |
-| `message_title` | Optional string, max 256 characters. |
-| `message_description` | Optional string, max 2000 characters (Discord Markdown). |
-| `user_mention_ids` | Optional cslice of IDs. |
-| `role_mention_ids` | Optional cslice of IDs. |
-| `desired_channel_id` | Optional ID; omit to use the event's channel. |
+| Field                 | Notes                                                         |
+| --------------------- | ------------------------------------------------------------- |
+| `fire_before`         | Required. Seconds before the start; sent as `fire_before_ms`. |
+| `message_title`       | Optional string, max 256 characters.                          |
+| `message_description` | Optional string, max 2000 characters (Discord Markdown).      |
+| `user_mention_ids`    | Optional cslice of IDs.                                       |
+| `role_mention_ids`    | Optional cslice of IDs.                                       |
+| `desired_channel_id`  | Optional ID; omit to use the event's channel.                 |
 
 At least one of title or description must be non-empty. Sesh's manual also says
 two notifications cannot fire in the same channel at the same time; Sesh enforces
@@ -145,18 +145,18 @@ Sesh expands `$`-placeholders when it delivers the message. YAGPDB uses `$` for
 its own variables, so use these functions; each returns the literal Sesh token
 (YAGPDB does not re-parse returned strings).
 
-| Function | Emits | Source |
-|---|---|---|
-| `seshEventName` | `$EventName` | confirmed |
-| `seshEventRSVPCounts` | `$EventRSVPCounts` | confirmed (Sesh Aug 2025 update) |
-| `seshDT_Weekday` | `$DT_Weekday` | confirmed |
-| `seshDT_DateLong` | `$DT_DateLong` | confirmed |
-| `seshDT_Time` | `$DT_Time` | confirmed |
-| `seshDT_TimezoneShort` | `$DT_TimezoneShort` | confirmed |
-| `seshTS_Duration` | `$TS_Duration` | confirmed |
-| `seshDT_TimeRelative` | `$DT_TimeRelative` | supplied by the plugin owner |
-| `seshDT_DayNum` | `$DT_DayNum` | **unconfirmed** |
-| `seshDT_MonthName` | `$DT_MonthName` | **unconfirmed** |
+| Function               | Emits               | Source                           |
+| ---------------------- | ------------------- | -------------------------------- |
+| `seshEventName`        | `$EventName`        | confirmed                        |
+| `seshEventRSVPCounts`  | `$EventRSVPCounts`  | confirmed (Sesh Aug 2025 update) |
+| `seshDT_Weekday`       | `$DT_Weekday`       | confirmed                        |
+| `seshDT_DateLong`      | `$DT_DateLong`      | confirmed                        |
+| `seshDT_Time`          | `$DT_Time`          | confirmed                        |
+| `seshDT_TimezoneShort` | `$DT_TimezoneShort` | confirmed                        |
+| `seshTS_Duration`      | `$TS_Duration`      | confirmed                        |
+| `seshDT_TimeRelative`  | `$DT_TimeRelative`  | supplied by the plugin owner     |
+| `seshDT_DayNum`        | `$DT_DayNum`        | **unconfirmed**                  |
+| `seshDT_MonthName`     | `$DT_MonthName`     | **unconfirmed**                  |
 
 "Confirmed" means seen in Sesh's own material. The full table on
 <https://sesh.fyi/manual/placeholders/> is rendered client-side and could not be
@@ -192,9 +192,14 @@ When `true`, `native_event_data` is required and validated:
 
 ## Server templates
 
-See `templates/README.md`. Select one with `"template" "name"`; template values
-are defaults and command values override them (nested objects merge, slices are
-replaced).
+See `templates/README.md`. Each template is its own file named
+`<guildID>_<name>.json` (for example `123456789012345678_weeklyGameNight.json`),
+and all files live together in the templates folder. Template names use
+camelCase: letters and digits only, starting with a lowercase letter, 1-64
+characters.
+
+Select one with `"template" "weeklyGameNight"`; template values are defaults and
+command values override them (nested objects merge, slices are replaced).
 
 ### Where templates live
 
@@ -205,7 +210,7 @@ Templates are read on every call, so edits apply without a restart.
 **Docker:** the image copies the repository's templates into
 `/app/custom_plugins/sesh_functions/templates` (the container's working
 directory), so the default works. To edit without rebuilding, mount a host
-folder (and keep the per-guild subfolders in it):
+folder over it:
 
 ```yaml
 services:
