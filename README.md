@@ -1,3 +1,26 @@
+# Difference from main YAGPDB
+Notice: All additions were essentially vibe-coded. But I use these for my own discord servers so they at least work (for me).
+
+This branch takes the `naturaltime-plugin` branch, moves it all to a `custom_plugins/naturaltime` folder, and additionally:
+
+- Adds `custom_changes/`:
+  - Changes premium execCC stack depth from 2 to 5
+  - Changes how many commands can trigger on one message for premium servers from 5 to 10
+- Adds `sesh_functions/`
+  - Talk to the [Sesh API](https://sesh.fyi/manual/#api_and_webhooks) with YAGPDB custom commands
+  - Use Sesh Event templates in custom commands too: `sesh_functions/templates/`
+  - Supports multiple servers
+
+## Sesh functionality
+https://sesh.fyi is an event bot for discord with lifetime premium plans for purchase. The "Pro" tier includes access to the Sesh API.    
+If you have a Sesh API key, you can now use YAGPDB's custom commands to make events with Sesh.
+
+**How to make sesh events with custom commands:** [Read this](https://github.com/mothka/yagpdb/tree/custom/custom_plugins/sesh_functions).
+
+**How to make event templates for use in custom commands:** [Read this](https://github.com/mothka/yagpdb/tree/custom/custom_plugins/sesh_functions/templates).
+
+----
+
 # YAGPDB - Yet Another General Purpose Discord Bot
 
 YAGPDB is a multifunctional, modular Discord bot. It is modular in the sense that for most things plugins exist -- However, some plugins may depend on other plugins.
