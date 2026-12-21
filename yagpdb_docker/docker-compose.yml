@@ -33,6 +33,7 @@ services:
     volumes:
       - cert_cache:/app/cert
       - soundboard:/app/soundboard
+      - ../custom_plugins/sesh_functions/templates:/app/custom_plugins/sesh_functions/templates:ro
     ports:
       - '80:80'
       - '443:443'
