@@ -11,7 +11,7 @@ This branch takes the `naturaltime-plugin` branch, moves it all to a `custom_plu
 - Adds `custom_changes/`:
   - Changes premium execCC stack depth from 2 to 5
   - Changes how many commands can trigger on one message for premium servers from 5 to 10
-- Adds `sesh_functions/`
+- Adds `custom_plugins/sesh_functions/`
   - Talk to the [Sesh API](https://sesh.fyi/manual/#api_and_webhooks) with YAGPDB custom commands
   - Use Sesh Event templates in custom commands too: `sesh_functions/templates/`
   - Supports multiple servers
