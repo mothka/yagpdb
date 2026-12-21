@@ -24,6 +24,8 @@ If you have a Sesh API key, you can now use YAGPDB's custom commands to make eve
 
 **How to make event templates for use in custom commands:** [Read this](https://github.com/mothka/yagpdb/tree/custom/custom_plugins/sesh_functions/templates).
 
+Note: if the Sesh API ever changes to allow for the usage of the actual Sesh event templates, the way I do it now with files will be retired and no longer supported.
+
 ----
 
 # YAGPDB - Yet Another General Purpose Discord Bot
