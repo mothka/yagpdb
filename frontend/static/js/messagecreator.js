@@ -881,7 +881,8 @@
                     return codePairs("sdict", item);
                 }))]);
             } else if (c.type === 14) {
-                entries.push(["separator", c.spacing === 2 ? "true" : "false"]);
+                let large = c.spacing === 2 ? "true" : "false";
+                entries.push(["separator", c.divider === false ? codePairs("sdict", [["large", large], ["divider", "false"]]) : large]);
             } else if (c.type === 17) {
                 let pairs = [];
                 if (typeof c.accent_color === "number") pairs.push(["color", String(c.accent_color)]);
@@ -959,7 +960,7 @@
             a.appendChild(span(e.author.name));
             main.appendChild(a);
         }
-        if (e.title) main.appendChild(div("mc-embed-title", e.title)); // titles render no markdown on Discord
+        if (e.title) { let t = div("mc-embed-title"); t.appendChild(renderInlineMarkdown(e.title)); main.appendChild(t); }
         if (e.description) { let d = div("mc-embed-desc"); d.appendChild(renderMarkdown(e.description)); main.appendChild(d); }
         if (e.fields && e.fields.length) {
             let grid = div("mc-embed-fields");

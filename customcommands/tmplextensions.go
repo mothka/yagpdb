@@ -277,7 +277,7 @@ func tmplRunCC(ctx *templates.Context) any {
 			}
 		}
 
-		err = scheduledevents2.ScheduleEvent("cc_delayed_run", ctx.GS.ID, time.Now().Add(time.Second*time.Duration(actualDelay)), m)
+		err = scheduledevents2.ScheduleEvent("cc_delayed_run", ctx.GS.ID, scheduledevents2.After(actualDelay, time.Second), m)
 		if err != nil {
 			return "", errors.WrapIf(err, "failed scheduling cc run")
 		}
@@ -374,6 +374,9 @@ func tmplScheduleUniqueCC(ctx *templates.Context) any {
 			}
 
 			m.UserData = encoded
+			if len(m.UserData) > CCMaxDataLimit {
+				return "", errors.New("ExecData is too big")
+			}
 		}
 
 		// since this is a unique, remove existing ones
@@ -384,7 +387,7 @@ func tmplScheduleUniqueCC(ctx *templates.Context) any {
 			return "", err
 		}
 
-		err = scheduledevents2.ScheduleEvent("cc_delayed_run", ctx.GS.ID, time.Now().Add(time.Second*time.Duration(actualDelay)), m)
+		err = scheduledevents2.ScheduleEvent("cc_delayed_run", ctx.GS.ID, scheduledevents2.After(actualDelay, time.Second), m)
 		if err != nil {
 			return "", errors.WrapIf(err, "failed scheduling cc run")
 		}
