@@ -3,6 +3,11 @@ Notice: All additions were essentially vibe-coded. But I use these for my own di
 
 This branch takes the `naturaltime-plugin` branch, moves it all to a `custom_plugins/naturaltime` folder, and additionally:
 
+- Improves `parseNaturalTime` function / `when` by:
+  - Assuming the date should be in the future (an event for "January 4" made in December makes an event next year instead of the beginning of this year)
+  - Accepting 4 digit years as part of the input
+  - Accepting unix timesamps for input
+  - (Hopefully this will be officially supported by `when` soon: https://github.com/olebedev/when/issues/29 )
 - Adds `custom_changes/`:
   - Changes premium execCC stack depth from 2 to 5
   - Changes how many commands can trigger on one message for premium servers from 5 to 10
