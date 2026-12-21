@@ -2,6 +2,8 @@
 This branch keeps everything the same except it adds a `parseNaturalTime` function to custom commands, the same logic used in YAGPDB's event system using `when`.     
 I attempted to add it to the main repo but [it was denied](https://github.com/botlabs-gg/yagpdb/pull/2072).
 
+There are also some improvements - It accepts UTC offsets as well as timezone abbreviations.
+
 # YAGPDB - Yet Another General Purpose Discord Bot
 
 YAGPDB is a multifunctional, modular Discord bot. It is modular in the sense that for most things plugins exist -- However, some plugins may depend on other plugins.
