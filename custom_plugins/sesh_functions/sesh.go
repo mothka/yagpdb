@@ -1,5 +1,5 @@
-// Package sesh_functions adds Sesh event creation, listing and deletion functions to
-// YAGPDB custom-command templates. RegisterPlugin installs the template funcs.
+// Package sesh_functions adds Sesh event creation, listing, deletion and RSVP
+// functions to YAGPDB custom-command templates. RegisterPlugin installs the template funcs.
 package sesh_functions
 
 import (
@@ -29,7 +29,7 @@ const (
 	seshDefaultAPIBaseURL = "https://sesh.fyi/api/v1"
 
 	// seshMaxRequestsPerMinute is the per-guild budget for requests sent to
-	// Sesh by this plugin (creates, deletes and lists combined). Sesh itself allows
+	// Sesh by this plugin (creates, deletes, lists and RSVPs combined). Sesh itself allows
 	// 60 writes/minute per guild; we stay below that.
 	seshMaxRequestsPerMinute = 50
 	seshRateLimitWindow      = time.Minute
@@ -61,8 +61,7 @@ var (
 	}
 	seshLimiter = newSeshRateLimiter(seshMaxRequestsPerMinute, seshRateLimitWindow)
 
-	seshDiscordIDRE       = regexp.MustCompile(`^[0-9]{1,20}$`)
-	seshPlaceholderNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+	seshDiscordIDRE = regexp.MustCompile(`^[0-9]{1,20}$`)
 
 	seshNativeLocationTypes = map[string]struct{}{
 		"event_link": {}, "voice_channel": {}, "stage_channel": {}, "elsewhere": {},
@@ -83,32 +82,6 @@ func (p *Plugin) PluginInfo() *common.PluginInfo {
 }
 
 var logger = common.GetPluginLogger(&Plugin{})
-
-// Sesh placeholders exposed as zero-argument YAGPDB template functions.
-//
-// Verification status (from the sources available when this was written; the
-// table on https://sesh.fyi/manual/placeholders/ is rendered client-side and
-// could not be fetched):
-//   - Confirmed in Sesh's own material: $EventName, $EventRSVPCounts (Aug 2025
-//     update), $DT_Weekday, $DT_DateLong, $DT_Time, $DT_TimezoneShort,
-//     $TS_Duration (Sesh roadmap/feature-request examples).
-//   - $DT_TimeRelative was supplied by the plugin owner.
-//   - NOT confirmed: $DT_DayNum, $DT_MonthName. Check them against the
-//     placeholder page before relying on them.
-//
-// seshPlaceholder is the escape hatch for any other placeholder name.
-var seshNamedPlaceholderTokens = map[string]string{
-	"seshEventName":        "$EventName",
-	"seshEventRSVPCounts":  "$EventRSVPCounts",
-	"seshDT_Weekday":       "$DT_Weekday",
-	"seshDT_DateLong":      "$DT_DateLong",
-	"seshDT_DayNum":        "$DT_DayNum",
-	"seshDT_MonthName":     "$DT_MonthName",
-	"seshDT_Time":          "$DT_Time",
-	"seshDT_TimezoneShort": "$DT_TimezoneShort",
-	"seshDT_TimeRelative":  "$DT_TimeRelative",
-	"seshTS_Duration":      "$TS_Duration",
-}
 
 // Fields accepted by POST /api/v1/events (after command-facing aliases such as
 // custom_notifications, rsvp_lock_before and mirror_to_native_event have been
@@ -161,15 +134,14 @@ func registerSeshTemplateFuncs(ctx *templates.Context) {
 		return listSeshEvents(context.Background(), ctx.GS.ID, filters...)
 	}
 
-	// These functions return literal Sesh placeholder strings. YAGPDB does not
-	// re-parse returned strings as template syntax, so the $ tokens survive and
-	// are expanded later by Sesh when it sends the notification.
-	for functionName, token := range seshNamedPlaceholderTokens {
-		placeholder := token
-		ctx.ContextFuncs[functionName] = func() string { return placeholder }
-	}
-	ctx.ContextFuncs["seshPlaceholder"] = func(name string) (string, error) {
-		return formatSeshPlaceholder(name)
+	ctx.ContextFuncs["addSeshRSVP"] = func(messageIDOrLink, userID any, emoji string) (templates.SDict, error) {
+		if ctx.GS == nil {
+			return nil, errors.New("addSeshRSVP requires a guild context")
+		}
+		if ctx.IncreaseCheckGenericAPICall() {
+			return nil, templates.ErrTooManyAPICalls
+		}
+		return addSeshRSVP(context.Background(), ctx.GS.ID, messageIDOrLink, userID, emoji)
 	}
 }
 
@@ -819,18 +791,6 @@ func numberAsFloat64(value any) (float64, bool) {
 	}
 }
 
-// formatSeshPlaceholder converts a placeholder name such as EventName or
-// DT_Time into the literal token $EventName or $DT_Time. A leading '$' is
-// accepted for convenience. The token is intentionally not expanded here;
-// Sesh expands it when the notification is delivered.
-func formatSeshPlaceholder(name string) (string, error) {
-	name = strings.TrimPrefix(strings.TrimSpace(name), "$")
-	if !seshPlaceholderNameRE.MatchString(name) {
-		return "", fmt.Errorf("invalid Sesh placeholder name %q", name)
-	}
-	return "$" + name, nil
-}
-
 func decodeJSONObject(data []byte, errorMessage string) (map[string]any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -1040,13 +1000,13 @@ func parseSeshEventMessageID(input any, guildID int64) (string, error) {
 	case uint64:
 		value = strconv.FormatUint(typed, 10)
 	default:
-		return "", errors.New("deleteSeshEvent expects a Discord message ID or message link")
+		return "", errors.New("expected a Discord message ID or message link")
 	}
 	value = strings.TrimSpace(value)
 	value = strings.TrimPrefix(value, "<")
 	value = strings.TrimSuffix(value, ">")
 	if value == "" {
-		return "", errors.New("deleteSeshEvent message ID/link cannot be empty")
+		return "", errors.New("Discord message ID/link cannot be empty")
 	}
 
 	if strings.Contains(value, "://") || strings.HasPrefix(value, "discord.com/") || strings.HasPrefix(value, "www.discord.com/") || strings.HasPrefix(value, "discordapp.com/") {
@@ -1060,7 +1020,7 @@ func parseSeshEventMessageID(input any, guildID int64) (string, error) {
 		switch strings.ToLower(parsed.Hostname()) {
 		case "discord.com", "www.discord.com", "discordapp.com", "www.discordapp.com", "canary.discord.com", "ptb.discord.com":
 		default:
-			return "", errors.New("deleteSeshEvent only accepts Discord message links")
+			return "", errors.New("only Discord message links are accepted")
 		}
 		parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 		if len(parts) != 4 || parts[0] != "channels" {

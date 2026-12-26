@@ -482,72 +482,22 @@ func TestNullCustomNotificationsAreIgnored(t *testing.T) {
 // Placeholders
 // ---------------------------------------------------------------------------
 
-func TestFormatSeshPlaceholder(t *testing.T) {
-	for input, expected := range map[string]string{
-		"EventName":       "$EventName",
-		"$EventName":      "$EventName",
-		" DT_Time ":       "$DT_Time",
-		"EventRSVPCounts": "$EventRSVPCounts",
-		"TS_Duration":     "$TS_Duration",
-	} {
-		got, err := formatSeshPlaceholder(input)
-		if err != nil || got != expected {
-			t.Errorf("formatSeshPlaceholder(%q) = %q, %v; want %q", input, got, err, expected)
-		}
-	}
-	for _, input := range []string{"", "$", "../EventName", "Event Name", "$EventName$", "1Event", "Event-Name", "Event\nName"} {
-		if _, err := formatSeshPlaceholder(input); err == nil {
-			t.Errorf("formatSeshPlaceholder(%q) should reject invalid names", input)
-		}
-	}
-}
-
-func TestEveryNamedPlaceholderFunctionEmitsItsLiteralToken(t *testing.T) {
-	ctx := newTestContext(testGuildID)
-	if len(seshNamedPlaceholderTokens) < 10 {
-		t.Fatalf("expected the placeholder table to keep at least the 10 documented helpers, got %d", len(seshNamedPlaceholderTokens))
-	}
-	for functionName, token := range seshNamedPlaceholderTokens {
-		fn, ok := ctx.ContextFuncs[functionName].(func() string)
-		if !ok {
-			t.Errorf("%s was not registered as a zero-argument function", functionName)
-			continue
-		}
-		if got := fn(); got != token {
-			t.Errorf("%s returned %q, want %q", functionName, got, token)
-		}
-		// Convention: sesh<Name> emits $<Name>, with Sesh's capitalization intact.
-		if want := "$" + strings.TrimPrefix(functionName, "sesh"); token != want {
-			t.Errorf("%s emits %q but the naming convention requires %q", functionName, token, want)
-		}
-	}
-	for functionName, want := range map[string]string{
-		"seshEventName": "$EventName", "seshEventRSVPCounts": "$EventRSVPCounts",
-		"seshDT_Weekday": "$DT_Weekday", "seshDT_DateLong": "$DT_DateLong", "seshDT_Time": "$DT_Time",
-		"seshDT_TimezoneShort": "$DT_TimezoneShort", "seshDT_TimeRelative": "$DT_TimeRelative", "seshTS_Duration": "$TS_Duration",
-	} {
-		if got := seshNamedPlaceholderTokens[functionName]; got != want {
-			t.Errorf("%s emits %q, want %q", functionName, got, want)
-		}
-	}
-}
-
 func TestPlaceholdersStayLiteralInTemplateAndInTheRequest(t *testing.T) {
 	srv := useSeshServer(t, nil)
 	ctx := newTestContext(testGuildID)
 
-	out, err := execTemplate(t, ctx, `{{ seshEventName }}|{{ seshDT_Time }} {{ seshDT_TimezoneShort }}|{{ seshPlaceholder "EventName" }}|{{ print seshEventName " starts" }}`, nil)
+	out, err := execTemplate(t, ctx, `{{ "$EventName" }}|{{ print "$DT_Time $DT_TimezoneShort" }}`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "$EventName|$DT_Time $DT_TimezoneShort|$EventName|$EventName starts" {
+	if out != "$EventName|$DT_Time $DT_TimezoneShort" {
 		t.Fatalf("unexpected placeholder output %q", out)
 	}
 
 	_, err = execTemplate(t, ctx, `{{ createSeshEvent (sdict "name" "Game Night" "start_time" "`+testStart+`" "channel_id" "`+testChannelID+`"
 		"custom_notifications" (cslice (sdict "fire_before" 3600
-			"message_title" (print seshEventName " starts in one hour")
-			"message_description" (print "When: " seshDT_Weekday ", " seshDT_DateLong " at " seshDT_Time " " seshDT_TimezoneShort)))) }}`, nil)
+			"message_title" "$EventName starts in one hour"
+			"message_description" "When: $DT_Weekday, $DT_DateLong at $DT_Time $DT_TimezoneShort"))) }}`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1036,15 +986,15 @@ func TestParseSeshEventMessageID(t *testing.T) {
 		"letters":                {"abc123", "not a valid Discord message ID"},
 		"negative number":        {int64(-5), "not a valid Discord message ID"},
 		"too long":               {strings.Repeat("1", 21), "not a valid Discord message ID"},
-		"bool":                   {true, "expects a Discord message ID"},
-		"float":                  {1.5, "expects a Discord message ID"},
-		"nil":                    {nil, "expects a Discord message ID"},
+		"bool":                   {true, "expected a Discord message ID"},
+		"float":                  {1.5, "expected a Discord message ID"},
+		"nil":                    {nil, "expected a Discord message ID"},
 		"other guild":            {"https://discord.com/channels/999/456/789", "belongs to guild 999"},
 		"direct message link":    {"https://discord.com/channels/@me/456/789", "belongs to guild @me"},
-		"wrong host":             {fmt.Sprintf("https://example.com/channels/%d/1/2", testGuildID), "only accepts Discord message links"},
-		"lookalike host":         {fmt.Sprintf("https://discord.com.evil.example/channels/%d/1/2", testGuildID), "only accepts Discord message links"},
-		"host in path":           {fmt.Sprintf("https://evil.example/discord.com/channels/%d/1/2", testGuildID), "only accepts Discord message links"},
-		"userinfo trick":         {fmt.Sprintf("https://discord.com@evil.example/channels/%d/1/2", testGuildID), "only accepts Discord message links"},
+		"wrong host":             {fmt.Sprintf("https://example.com/channels/%d/1/2", testGuildID), "only Discord message links"},
+		"lookalike host":         {fmt.Sprintf("https://discord.com.evil.example/channels/%d/1/2", testGuildID), "only Discord message links"},
+		"host in path":           {fmt.Sprintf("https://evil.example/discord.com/channels/%d/1/2", testGuildID), "only Discord message links"},
+		"userinfo trick":         {fmt.Sprintf("https://discord.com@evil.example/channels/%d/1/2", testGuildID), "only Discord message links"},
 		"missing message":        {fmt.Sprintf("https://discord.com/channels/%d/456", testGuildID), "must have the form"},
 		"extra segment":          {fmt.Sprintf("https://discord.com/channels/%d/456/789/extra", testGuildID), "must have the form"},
 		"wrong first segment":    {fmt.Sprintf("https://discord.com/guilds/%d/456/789", testGuildID), "must have the form"},
@@ -1208,8 +1158,8 @@ func TestFunctionsAreRegisteredWithTheExpectedSignatures(t *testing.T) {
 	if _, ok := ctx.ContextFuncs["deleteSeshEvent"].(func(any) (bool, error)); !ok {
 		t.Errorf("deleteSeshEvent has type %T", ctx.ContextFuncs["deleteSeshEvent"])
 	}
-	if _, ok := ctx.ContextFuncs["seshPlaceholder"].(func(string) (string, error)); !ok {
-		t.Errorf("seshPlaceholder has type %T", ctx.ContextFuncs["seshPlaceholder"])
+	if _, ok := ctx.ContextFuncs["addSeshRSVP"].(func(any, any, string) (templates.SDict, error)); !ok {
+		t.Errorf("addSeshRSVP has type %T", ctx.ContextFuncs["addSeshRSVP"])
 	}
 }
 
@@ -1244,7 +1194,7 @@ func TestEndToEndTemplateCreateThenDelete(t *testing.T) {
 		"channel_id" .Channel.ID
 		"duration" (toDuration "2h")
 		"rsvp_lock_before" 3600
-		"custom_notifications" (cslice (sdict "fire_before" 900 "message_title" (print seshEventName " soon") "role_mention_ids" (cslice 111111111111111111)))
+		"custom_notifications" (cslice (sdict "fire_before" 900 "message_title" "$EventName soon" "role_mention_ids" (cslice 111111111111111111)))
 	) }}{{ $e.id }}|{{ deleteSeshEvent $e.id }}`, data)
 	if err != nil {
 		t.Fatalf("template failed: %v", err)

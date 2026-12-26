@@ -1,10 +1,11 @@
 # Sesh custom-command functions for YAGPDB
 
-Three YAGPDB template functions:
+Four YAGPDB template functions:
 
 - `createSeshEvent` – create a Sesh event from an `sdict`.
 - `listSeshEvents` – list events with links to their RSVP messages.
 - `deleteSeshEvent` – delete a Sesh event by Discord message ID or message link.
+- `addSeshRSVP` – RSVP a user to an event.
 
 Sesh posts and deletes the event messages. YAGPDB only calls the Sesh API.
 
@@ -19,6 +20,8 @@ custom_plugins/
     sesh_test.go
     list.go
     list_test.go
+    rsvp.go
+    rsvp_test.go
     README.md
 ```
 
@@ -45,7 +48,7 @@ Never put tokens in templates or custom commands.
 
 ## Request budget and error behaviour
 
-- **50 Sesh requests per minute per guild** (creates, deletes and list pages together),
+- **50 Sesh requests per minute per guild** (creates, deletes, list pages and RSVPs together),
   enforced in memory by the bot process before anything is sent. Sesh's own
   write limit is 60 per minute; this stays below it. Rejected calls tell the
   author how many seconds to wait. Calls that fail validation do not use budget.
@@ -130,8 +133,8 @@ that, so it is not pre-checked here.
 "custom_notifications" (cslice
     (sdict
         "fire_before" 3600
-        "message_title" (print seshEventName " starts in one hour")
-        "message_description" (print "When: " seshDT_Weekday ", " seshDT_DateLong " at " seshDT_Time " " seshDT_TimezoneShort)
+        "message_title" "$EventName starts in one hour"
+        "message_description" "When: $DT_Weekday, $DT_DateLong at $DT_Time $DT_TimezoneShort"
         "role_mention_ids" (cslice 111111111111111111)
         "desired_channel_id" 222222222222222222
     )
@@ -140,33 +143,37 @@ that, so it is not pre-checked here.
 
 ### Sesh placeholders
 
-Sesh expands `$`-placeholders when it delivers the message. These functions each
-return the literal Sesh token
-(YAGPDB does not re-parse returned strings). A quoted string such as
-`"$EventName"` works just as well, because templates do not expand `$` inside
-strings.
+To use a Sesh placeholder, write `$SeshPlaceholderName` literally inside a
+quoted string. YAGPDB does not expand `$` inside strings, so the text reaches
+Sesh unchanged, and Sesh fills it in when it delivers the message.
 
-| Function               | Emits               | Source                           |
-| ---------------------- | ------------------- | -------------------------------- |
-| `seshEventName`        | `$EventName`        | confirmed                        |
-| `seshEventRSVPCounts`  | `$EventRSVPCounts`  | confirmed (Sesh Aug 2025 update) |
-| `seshDT_Weekday`       | `$DT_Weekday`       | confirmed                        |
-| `seshDT_DateLong`      | `$DT_DateLong`      | confirmed                        |
-| `seshDT_Time`          | `$DT_Time`          | confirmed                        |
-| `seshDT_TimezoneShort` | `$DT_TimezoneShort` | confirmed                        |
-| `seshTS_Duration`      | `$TS_Duration`      | confirmed                        |
-| `seshDT_TimeRelative`  | `$DT_TimeRelative`  | supplied by the plugin owner     |
-| `seshDT_DayNum`        | `$DT_DayNum`        | **unconfirmed**                  |
-| `seshDT_MonthName`     | `$DT_MonthName`     | **unconfirmed**                  |
+```gotemplate
+"message_title" "$EventName starts soon"
+{{ print "$EventName starts at $DT_Time" }}
+```
+
+Keep the quotes: an unquoted `$EventName` is read as a YAGPDB variable.
+
+| Placeholder         | Source                           |
+| ------------------- | -------------------------------- |
+| `$EventName`        | confirmed                        |
+| `$EventRSVPCounts`  | confirmed (Sesh Aug 2025 update) |
+| `$DT_Weekday`       | confirmed                        |
+| `$DT_DateLong`      | confirmed                        |
+| `$DT_Time`          | confirmed                        |
+| `$DT_TimezoneShort` | confirmed                        |
+| `$TS_Duration`      | confirmed                        |
+| `$DT_TimeRelative`  | supplied by the plugin owner     |
+| `$DT_DayNum`        | **unconfirmed**                  |
+| `$DT_MonthName`     | **unconfirmed**                  |
 
 "Confirmed" means seen in Sesh's own material. The full table on
 <https://sesh.fyi/manual/placeholders/> is rendered client-side and could not be
-fetched, so this list may be incomplete. Check the page, and for anything not
-listed use `seshPlaceholder "Name"` (returns `$Name`; no code change needed).
+fetched, so this list may be incomplete.
 
 Sesh supports placeholders in **notifications**, **event thread titles**
 (`thread_settings.name`) and **native-event descriptions**
-(`native_event_data.custom_description`). 
+(`native_event_data.custom_description`).
 
 ### Native Discord scheduled events
 
@@ -213,6 +220,20 @@ Each event has Sesh's fields plus `title` and `link`. `start_time` and
 `end_time` are `time.Time` values. Events in progress appear only with `all`.
 Web-only events are left out because they have no message to link to. Every 100
 events costs one request; more than 1,000 matching the dates is an error.
+
+## `addSeshRSVP`
+
+Takes an event (message ID or link), a user ID and the emoji of one of the
+event's RSVP options:
+
+```gotemplate
+{{ $rsvp := addSeshRSVP $event.id .User.ID "✅" }}
+```
+
+Returns Sesh's `data` sdict, including `option_name` and `already_rsvped`.
+Assign it to a variable, or the sdict is printed in the response. The emoji must
+match an option on that event; with custom `rsvp_options`, use one of those.
+API failures abort the template.
 
 ## `deleteSeshEvent`
 

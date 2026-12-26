@@ -13,7 +13,7 @@ This branch takes the `naturaltime-plugin` branch, moves it all to a `custom_plu
   - Changes how many commands can trigger on one message for premium servers from 5 to 10
 - Adds `custom_plugins/sesh_functions/`
   - Talk to the [Sesh API](https://sesh.fyi/manual/#api_and_webhooks) with YAGPDB custom commands
-  - Create, list and delete events
+  - Create, list and delete events, and RSVP users
   - Supports multiple servers
 
 ## Sesh functionality
