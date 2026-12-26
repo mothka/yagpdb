@@ -1,6 +1,7 @@
 package voiceroles
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"html/template"
@@ -28,8 +29,21 @@ var PageHTML string
 type FormVoiceRole struct {
 	ID        int64
 	ChannelID int64 `valid:"channel,false"`
-	RoleID    int64 `valid:"role,false"`
+	RoleID    int64 `valid:"role,false" grantable:"true"`
 	Enabled   bool
+}
+
+func (f *FormVoiceRole) SavedRoles(ctx context.Context, guildID int64) ([]int64, error) {
+	configs, err := GetVoiceRoles(ctx, guildID)
+	if err != nil || configs == nil {
+		return nil, err
+	}
+
+	roles := make([]int64, 0, len(*configs))
+	for _, c := range *configs {
+		roles = append(roles, c.RoleID)
+	}
+	return roles, nil
 }
 
 var (
@@ -43,8 +57,8 @@ var (
 func getExcludedRoleIDs(guildID int64) []int64 {
 	var excluded []int64
 
-	if autoroleConfig, err := autorole.GetAutoroleConfig(guildID); err == nil && autoroleConfig.Role != 0 {
-		excluded = append(excluded, autoroleConfig.Role)
+	if autoroleConfig, err := autorole.GetAutoroleConfig(guildID); err == nil {
+		excluded = append(excluded, autoroleConfig.AllRoles()...)
 	}
 
 	if modConfig, err := moderation.FetchConfig(guildID); err == nil && modConfig.MuteRole != 0 {

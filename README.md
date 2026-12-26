@@ -1,3 +1,33 @@
+# Difference from main YAGPDB
+Notice: All additions were essentially vibe-coded. But I use these for my own discord servers so they at least work (for me).
+
+This branch takes the `naturaltime-plugin` branch, moves it all to a `custom_plugins/naturaltime` folder, and additionally:
+
+- Improves `parseNaturalTime` function / `when` by:
+  - Assuming the date should be in the future (an event for "January 4" made in December makes an event next year instead of the beginning of this year)
+  - Accepting 4 digit years as part of the input
+  - Accepting unix timestamps for input
+  - (Hopefully this will be officially supported by `when` soon: https://github.com/olebedev/when/issues/29 )
+- Adds `custom_changes/`:
+  - Changes premium execCC stack depth from 2 to 5
+  - Changes how many commands can trigger on one message for premium servers from 5 to 10
+- Adds `custom_plugins/sesh_functions/`
+  - Talk to the [Sesh API](https://sesh.fyi/manual/#api_and_webhooks) with YAGPDB custom commands
+  - Use Sesh Event templates in custom commands too: `sesh_functions/templates/`
+  - Supports multiple servers
+
+## Sesh functionality
+https://sesh.fyi is an event bot for discord with lifetime premium plans for purchase. The "Pro" tier includes access to the Sesh API.    
+If you have a Sesh API key, you can now use YAGPDB's custom commands to make events with Sesh.
+
+**How to make sesh events with custom commands:** [Read this](https://github.com/mothka/yagpdb/tree/custom/custom_plugins/sesh_functions).
+
+**How to make event templates for use in custom commands:** [Read this](https://github.com/mothka/yagpdb/tree/custom/custom_plugins/sesh_functions/templates).
+
+Note: if the Sesh API ever changes to allow for the usage of the actual Sesh event templates, the way I do it now with files will be retired and no longer supported.
+
+----
+
 # YAGPDB - Yet Another General Purpose Discord Bot
 
 YAGPDB is a multifunctional, modular Discord bot. It is modular in the sense that for most things plugins exist -- However, some plugins may depend on other plugins.
@@ -110,7 +140,7 @@ Configure Redis and Postgres with your desired settings.
 
 In postgres, create a new user `yagpdb` and database `yagpdb` and grant that user access to that database.
 
-Set up the environment variables with the credentials from the [general setup](#General-Bot-Setup). See the [sample env file](cmd/yagpdb/sampleenvfile) for a list of all enviroment variables.
+Set up the environment variables with the credentials from the [general setup](#General-Bot-Setup). See the [sample env file](cmd/yagpdb/sampleenvfile) for a list of all environment variables.
 
 Afterwards, run the build script located at `/cmd/yagpdb/build.sh` and  start the bot using `./yagpdb`:
 
