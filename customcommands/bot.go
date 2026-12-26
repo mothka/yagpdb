@@ -28,6 +28,7 @@ import (
 	"github.com/botlabs-gg/yagpdb/v2/bot/paginatedmessages"
 	"github.com/botlabs-gg/yagpdb/v2/commands"
 	"github.com/botlabs-gg/yagpdb/v2/common"
+	"github.com/botlabs-gg/yagpdb/v2/common/cplogs"
 	"github.com/botlabs-gg/yagpdb/v2/common/keylock"
 	"github.com/botlabs-gg/yagpdb/v2/common/multiratelimit"
 	prfx "github.com/botlabs-gg/yagpdb/v2/common/prefix"
@@ -255,7 +256,10 @@ var cmdDiagnoseCCTriggers = &commands.YAGCommand{
 		}
 
 		// Use the raw input, not dcmd's interpretation of it (which may drop characters.)
-		input := data.TraditionalTriggerData.MessageStrippedPrefix
+		input := data.Args[0].Str()
+		if data.TraditionalTriggerData != nil {
+			input = data.TraditionalTriggerData.MessageStrippedPrefix
+		}
 
 		var triggered []*models.CustomCommand
 		for _, cmd := range cmds {
@@ -673,11 +677,23 @@ func CCActionExecLimit(guildID int64) int {
 	return CCActionExecLimitNormal
 }
 
+var (
+	panelLogKeyDisabledCommands      = cplogs.RegisterActionFormat(&cplogs.ActionFormat{Key: "customcommands_disabled_commands", FormatString: "Disabled %d custom commands, because %s"})
+	panelLogKeyDisabledTriggerOnEdit = cplogs.RegisterActionFormat(&cplogs.ActionFormat{Key: "customcommands_disabled_trigger_on_edit", FormatString: "Turned off trigger on edit for %d custom commands, because premium was removed from the server"})
+)
+
+func logDisabledCommands(guildID, count int64, reason string) {
+	if count > 0 {
+		cplogs.AddBotEntry(guildID, panelLogKeyDisabledCommands, cplogs.IntParam(count), cplogs.StringParam("premium was removed from the server and "+reason))
+	}
+}
+
 func (p *Plugin) OnRemovedPremiumGuild(GuildID int64) error {
-	_, err := models.CustomCommands(qm.Where("guild_id = ? AND length(regexp_replace(array_to_string(responses, ''), E'\\r', '', 'g')) > ?", GuildID, MaxCCResponsesLength)).UpdateAllG(context.Background(), models.M{"disabled": true})
+	n, err := models.CustomCommands(qm.Where("guild_id = ? AND disabled = false AND length(regexp_replace(array_to_string(responses, ''), E'\\r', '', 'g')) > ?", GuildID, MaxCCResponsesLength)).UpdateAllG(context.Background(), models.M{"disabled": true})
 	if err != nil {
 		return errors.WrapIf(err, "Failed disabling long custom commands on premium removal")
 	}
+	logDisabledCommands(GuildID, n, fmt.Sprintf("their responses are longer than the free limit of %d characters", MaxCCResponsesLength))
 
 	commands, err := models.CustomCommands(qm.Where("guild_id = ? AND disabled = false AND trigger_type = ?", GuildID, CommandTriggerRole), qm.OrderBy("local_id ASC	"), qm.Offset(MaxRoleTriggerCommands)).AllG(context.Background())
 	if err != nil {
@@ -688,6 +704,7 @@ func (p *Plugin) OnRemovedPremiumGuild(GuildID int64) error {
 		if err != nil {
 			return errors.WrapIf(err, "failed disabling role trigger custom commands on premium removal")
 		}
+		logDisabledCommands(GuildID, int64(len(commands)), fmt.Sprintf("only %d role trigger commands are allowed for free", MaxRoleTriggerCommands))
 	}
 
 	commands, err = models.CustomCommands(qm.Where("guild_id = ? AND disabled = false", GuildID), qm.OrderBy("local_id ASC"), qm.Offset(MaxCommands)).AllG(context.Background())
@@ -699,10 +716,14 @@ func (p *Plugin) OnRemovedPremiumGuild(GuildID int64) error {
 		if err != nil {
 			return errors.WrapIf(err, "failed disabling custom commands on premium removal")
 		}
+		logDisabledCommands(GuildID, int64(len(commands)), fmt.Sprintf("only %d custom commands are allowed for free", MaxCommands))
 	}
-	_, err = models.CustomCommands(qm.Where("guild_id = ?", GuildID)).UpdateAllG(context.Background(), models.M{"trigger_on_edit": false})
+	n, err = models.CustomCommands(qm.Where("guild_id = ? AND trigger_on_edit = true", GuildID)).UpdateAllG(context.Background(), models.M{"trigger_on_edit": false})
 	if err != nil {
 		return errors.WrapIf(err, "Failed disabling trigger on edits on premium removal")
+	}
+	if n > 0 {
+		cplogs.AddBotEntry(GuildID, panelLogKeyDisabledTriggerOnEdit, cplogs.IntParam(n))
 	}
 
 	slashCommands, err := models.CustomCommands(qm.Where("guild_id = ? AND disabled = false AND trigger_type = ?", GuildID, CommandTriggerSlash), qm.OrderBy("local_id ASC"), qm.Offset(MaxSlashCommandCCs)).AllG(context.Background())
@@ -714,9 +735,10 @@ func (p *Plugin) OnRemovedPremiumGuild(GuildID int64) error {
 		if err != nil {
 			return errors.WrapIf(err, "Failed disabling slash command custom commands on premium removal")
 		}
+		logDisabledCommands(GuildID, int64(len(slashCommands)), fmt.Sprintf("only %d slash commands are allowed for free", MaxSlashCommandCCs))
 	}
 
-	_, err = models.CustomCommands(
+	n, err = models.CustomCommands(
 		qm.Where("guild_id = ? AND disabled = false AND trigger_type = ?", GuildID, CommandTriggerSlash),
 		qm.Where("jsonb_typeof(slash_command_options->'subcommands') = 'array'"),
 		qm.Where("jsonb_array_length(slash_command_options->'subcommands') > ?", MaxSlashCommandCCs),
@@ -724,6 +746,7 @@ func (p *Plugin) OnRemovedPremiumGuild(GuildID int64) error {
 	if err != nil {
 		return errors.WrapIf(err, "failed disabling slash command custom commands exceeding the free subcommand limit on premium removal")
 	}
+	logDisabledCommands(GuildID, n, fmt.Sprintf("they have more than the free limit of %d subcommands", MaxSlashCommandCCs))
 
 	for _, t := range []CommandTriggerType{CommandTriggerUserContextMenu, CommandTriggerMessageContextMenu} {
 		contextMenuCommands, err := models.CustomCommands(qm.Where("guild_id = ? AND disabled = false AND trigger_type = ?", GuildID, t), qm.OrderBy("local_id ASC"), qm.Offset(MaxContextMenuCCs)).AllG(context.Background())
@@ -735,6 +758,7 @@ func (p *Plugin) OnRemovedPremiumGuild(GuildID int64) error {
 			if err != nil {
 				return errors.WrapIf(err, "failed disabling context menu custom commands on premium removal")
 			}
+			logDisabledCommands(GuildID, int64(len(contextMenuCommands)), fmt.Sprintf("only %d context menu commands of each type are allowed for free", MaxContextMenuCCs))
 		}
 	}
 

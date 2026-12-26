@@ -3,6 +3,7 @@ package rss
 import (
 	"context"
 	"crypto/md5"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"html"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/botlabs-gg/yagpdb/v2/common"
+	"github.com/botlabs-gg/yagpdb/v2/common/cplogs"
 	"github.com/botlabs-gg/yagpdb/v2/common/mqueue"
 	"github.com/botlabs-gg/yagpdb/v2/feeds"
 	"github.com/botlabs-gg/yagpdb/v2/lib/discordgo"
@@ -35,7 +37,7 @@ import (
 const (
 	PollInterval       = time.Minute
 	maxConcurrentFeeds = 25
-	// each attempt gets feedFetchTimeout, and a fetch may make one through the proxy and a direct one
+	// each attempt gets feedFetchTimeout, and a fetch may make a direct one and one through the proxy
 	feedFetchTimeout  = 30 * time.Second
 	feedFetchDeadline = 2 * feedFetchTimeout
 
@@ -334,6 +336,7 @@ func (p *Plugin) disableSubscriptions(feedURL string, subs []*models.RSSFeedSubs
 	saveFeedState(feedURL, map[string]string{"last_error": reason}, "first_failure", "failures", "retry_at")
 
 	for _, sub := range subs {
+		cplogs.AddBotEntry(sub.GuildID, panelLogKeyDisabledFeed, cplogs.StringParam(sub.FeedURL), cplogs.StringParam(reason))
 		notifyFeedDisabled(sub, reason)
 	}
 }
@@ -406,6 +409,12 @@ func failureBackoff(failures int) time.Duration {
 	return min(backoff, maxFailureBackoff)
 }
 
+var (
+	panelLogKeyDisabledFeed         = cplogs.RegisterActionFormat(&cplogs.ActionFormat{Key: "rss_disabled_feed", FormatString: "Disabled the RSS feed %s, because %s"})
+	panelLogKeyDisabledExcessFeeds  = cplogs.RegisterActionFormat(&cplogs.ActionFormat{Key: "rss_disabled_excess_feeds", FormatString: "Disabled %d RSS feeds over the free limit, because premium was removed from the server"})
+	panelLogKeyDisabledAnnouncement = cplogs.RegisterActionFormat(&cplogs.ActionFormat{Key: "rss_disabled_custom_announcement", FormatString: "Disabled the custom RSS announcement, because premium was removed from the server"})
+)
+
 func (p *Plugin) DisableFeed(elem *mqueue.QueuedElement, err error) {
 	logger.WithError(err).WithField("source_id", elem.SourceItemID).Error("Disabling RSS feed via mqueue")
 	id, convErr := strconv.ParseInt(elem.SourceItemID, 10, 64)
@@ -413,10 +422,24 @@ func (p *Plugin) DisableFeed(elem *mqueue.QueuedElement, err error) {
 		logger.WithError(convErr).WithField("source_id", elem.SourceItemID).Error("Invalid SourceItemID for disabling RSS feed")
 		return
 	}
-	_, err = models.RSSFeedSubscriptions(models.RSSFeedSubscriptionWhere.ID.EQ(int(id))).UpdateAllG(context.Background(), models.M{"enabled": false})
-	if err != nil {
-		logger.WithError(err).WithField("feed_id", id).Error("Failed to disable RSS feed")
+
+	sub, findErr := models.RSSFeedSubscriptions(
+		models.RSSFeedSubscriptionWhere.ID.EQ(int(id)),
+		models.RSSFeedSubscriptionWhere.Enabled.EQ(true),
+	).OneG(context.Background())
+	if findErr != nil {
+		if findErr != sql.ErrNoRows {
+			logger.WithError(findErr).WithField("feed_id", id).Error("Failed finding RSS feed to disable")
+		}
+		return
 	}
+
+	sub.Enabled = false
+	if _, updateErr := sub.UpdateG(context.Background(), boil.Whitelist("enabled")); updateErr != nil {
+		logger.WithError(updateErr).WithField("feed_id", id).Error("Failed to disable RSS feed")
+		return
+	}
+	cplogs.AddBotEntry(sub.GuildID, panelLogKeyDisabledFeed, cplogs.StringParam(sub.FeedURL), cplogs.StringParam(mqueue.DisableReason(err)))
 }
 
 // Helper to compute MD5 hash of a string
@@ -584,7 +607,7 @@ func claimItems(sub *models.RSSFeedSubscription, batch []*feedItem) ([]*feedItem
 	return claimedItems, claimed
 }
 
-// renderFeedContainer shows the feed's name and any mentions on top, then one block per item
+// renderFeedContainer shows the feed's name and any mentions on top, then one collapsible entry per item
 func renderFeedContainer(sub *models.RSSFeedSubscription, feed *gofeed.Feed, items []*feedItem) discordgo.Container {
 	container := discordgo.Container{AccentColor: 0x2b7cff}
 
@@ -594,14 +617,22 @@ func renderFeedContainer(sub *models.RSSFeedSubscription, feed *gofeed.Feed, ite
 	}
 	container.Components = append(container.Components, discordgo.TextDisplay{Content: header})
 
-	for i, item := range items {
-		if i > 0 {
-			container.Components = append(container.Components, discordgo.Separator{Spacing: discordgo.SeparatorSpacingSmall})
-		}
-		container.Components = append(container.Components, renderItem(item))
+	collapsible := discordgo.Collapsible{}
+	for _, item := range items {
+		collapsible.Items = append(collapsible.Items, renderCollapsibleItem(item, len(items) == 1))
 	}
+	container.Components = append(container.Components, collapsible)
 
 	return container
+}
+
+func renderCollapsibleItem(item *feedItem, expanded bool) discordgo.CollapsibleItem {
+	return discordgo.CollapsibleItem{
+		Label:       itemTitle(item, 100),
+		Description: itemAuthor(item.Item),
+		Expanded:    expanded,
+		Components:  []discordgo.TopLevelComponent{renderItem(item)},
+	}
 }
 
 func subscriptionMentions(sub *models.RSSFeedSubscription) string {
@@ -624,10 +655,7 @@ func feedSourceLine(sub *models.RSSFeedSubscription, feed *gofeed.Feed) string {
 // renderItem shows an item as its linked title, a short summary and when it was published, with its image
 // on the side when it has one
 func renderItem(item *feedItem) discordgo.TopLevelComponent {
-	title := cleanFeedText(item.Title, 200)
-	if title == "" {
-		title = "Untitled"
-	}
+	title := itemTitle(item, 200)
 
 	lines := []string{fmt.Sprintf("**[%s](%s)**", escapeLinkText(title), item.Link)}
 	if summary := cleanFeedText(item.Description, 200); summary != "" && summary != title {
@@ -656,6 +684,13 @@ func renderItem(item *feedItem) discordgo.TopLevelComponent {
 		Components: []discordgo.SectionComponentPart{text},
 		Accessory:  discordgo.Thumbnail{Media: discordgo.UnfurledMediaItem{URL: thumbURL}},
 	}
+}
+
+func itemTitle(item *feedItem, maxLen int) string {
+	if title := cleanFeedText(item.Title, maxLen); title != "" {
+		return title
+	}
+	return "Untitled"
 }
 
 func itemAuthor(item *gofeed.Item) string {
@@ -802,9 +837,14 @@ func (p *Plugin) OnRemovedPremiumGuild(guildID int64) error {
 	logger.WithField("guild_id", guildID).Infof("Enforcing free RSS feed limits after premium removal")
 	ctx := context.Background()
 
-	_, err := models.RSSAnnouncements(models.RSSAnnouncementWhere.GuildID.EQ(guildID)).UpdateAllG(ctx, models.M{"enabled": false})
+	numDisabled, err := models.RSSAnnouncements(
+		models.RSSAnnouncementWhere.GuildID.EQ(guildID),
+		models.RSSAnnouncementWhere.Enabled.EQ(true),
+	).UpdateAllG(ctx, models.M{"enabled": false})
 	if err != nil {
 		logger.WithError(err).WithField("guild_id", guildID).Error("failed disabling custom RSS announcement after premium removal")
+	} else if numDisabled > 0 {
+		cplogs.AddBotEntry(guildID, panelLogKeyDisabledAnnouncement)
 	}
 
 	toDisable, err := models.RSSFeedSubscriptions(
@@ -819,9 +859,17 @@ func (p *Plugin) OnRemovedPremiumGuild(guildID int64) error {
 		return err
 	}
 
+	disabled := 0
 	for _, feed := range toDisable {
 		feed.Enabled = false
-		feed.UpdateG(ctx, boil.Infer())
+		if _, err := feed.UpdateG(ctx, boil.Infer()); err != nil {
+			logger.WithError(err).WithField("guild_id", guildID).WithField("feed_id", feed.ID).Error("failed disabling excess feed after premium removal")
+			continue
+		}
+		disabled++
+	}
+	if disabled > 0 {
+		cplogs.AddBotEntry(guildID, panelLogKeyDisabledExcessFeeds, cplogs.IntParam(int64(disabled)))
 	}
 
 	return nil
