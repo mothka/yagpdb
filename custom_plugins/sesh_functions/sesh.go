@@ -1,4 +1,4 @@
-// Package sesh_functions adds Sesh event-creation and deletion functions to
+// Package sesh_functions adds Sesh event creation, listing and deletion functions to
 // YAGPDB custom-command templates. RegisterPlugin installs the template funcs.
 package sesh_functions
 
@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -27,19 +26,16 @@ import (
 )
 
 const (
-	seshDefaultAPIBaseURL         = "https://sesh.fyi/api/v1"
-	seshDefaultTemplatesDirectory = "custom_plugins/sesh_functions/templates"
-	seshTemplatesDirEnv           = "SESH_TEMPLATES_DIR"
+	seshDefaultAPIBaseURL = "https://sesh.fyi/api/v1"
 
 	// seshMaxRequestsPerMinute is the per-guild budget for requests sent to
-	// Sesh by this plugin (creates and deletes combined). Sesh itself allows
+	// Sesh by this plugin (creates, deletes and lists combined). Sesh itself allows
 	// 60 writes/minute per guild; we stay below that.
 	seshMaxRequestsPerMinute = 50
 	seshRateLimitWindow      = time.Minute
 
 	maxSeshRequestSize  = 256 << 10 // 256 KiB
 	maxSeshResponseSize = 1 << 20   // 1 MiB
-	maxSeshTemplateSize = 256 << 10 // 256 KiB
 
 	// Sesh is a JavaScript service, so integers above 2^53-1 are not exact.
 	maxSeshSafeInteger = 1<<53 - 1
@@ -65,7 +61,6 @@ var (
 	}
 	seshLimiter = newSeshRateLimiter(seshMaxRequestsPerMinute, seshRateLimitWindow)
 
-	seshTemplateNameRE    = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,63}$`)
 	seshDiscordIDRE       = regexp.MustCompile(`^[0-9]{1,20}$`)
 	seshPlaceholderNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
@@ -116,8 +111,8 @@ var seshNamedPlaceholderTokens = map[string]string{
 }
 
 // Fields accepted by POST /api/v1/events (after command-facing aliases such as
-// custom_notifications, rsvp_lock_before, mirror_to_native_event and template
-// have been transformed or removed).
+// custom_notifications, rsvp_lock_before and mirror_to_native_event have been
+// transformed or removed).
 var seshCreateEventFields = map[string]struct{}{
 	"name": {}, "start_time": {}, "channel_id": {}, "description": {}, "end_time": {},
 	"image_url": {}, "color": {}, "location": {},
@@ -156,6 +151,16 @@ func registerSeshTemplateFuncs(ctx *templates.Context) {
 		return deleteSeshEvent(context.Background(), ctx.GS.ID, messageIDOrLink)
 	}
 
+	ctx.ContextFuncs["listSeshEvents"] = func(filters ...any) (templates.Slice, error) {
+		if ctx.GS == nil {
+			return nil, errors.New("listSeshEvents requires a guild context")
+		}
+		if ctx.IncreaseCheckGenericAPICall() {
+			return nil, templates.ErrTooManyAPICalls
+		}
+		return listSeshEvents(context.Background(), ctx.GS.ID, filters...)
+	}
+
 	// These functions return literal Sesh placeholder strings. YAGPDB does not
 	// re-parse returned strings as template syntax, so the $ tokens survive and
 	// are expanded later by Sesh when it sends the notification.
@@ -168,25 +173,24 @@ func registerSeshTemplateFuncs(ctx *templates.Context) {
 	}
 }
 
-// createSeshEvent creates an event through Sesh. The optional "template" key
-// loads a named JSON template from <templates root>/<guild ID>_<name>.json.
-// Sesh, not YAGPDB, posts the event in the requested Discord channel.
+// createSeshEvent creates an event through Sesh. Sesh, not YAGPDB, posts the
+// event in the requested Discord channel.
 func createSeshEvent(reqCtx context.Context, guildID int64, input any) (templates.SDict, error) {
-	body, templateName, err := encodeSeshCreateEventRequest(guildID, input)
+	body, err := encodeSeshCreateEventRequest(input)
 	if err != nil {
-		return nil, logSeshError(guildID, "create", templateName, err)
+		return nil, logSeshError(guildID, "create", err)
 	}
 	token, err := seshTokenForGuild(guildID)
 	if err != nil {
-		return nil, logSeshError(guildID, "create", templateName, err)
+		return nil, logSeshError(guildID, "create", err)
 	}
 	if err := takeSeshRequestSlot(guildID); err != nil {
-		return nil, logSeshError(guildID, "create", templateName, err)
+		return nil, logSeshError(guildID, "create", err)
 	}
 
 	data, err := postSeshCreateEvent(reqCtx, seshHTTPClient, seshAPIBaseURL+"/events", token, body)
 	if err != nil {
-		return nil, logSeshError(guildID, "create", templateName, err)
+		return nil, logSeshError(guildID, "create", err)
 	}
 	result, _ := toTemplateValue(data).(templates.SDict)
 	return result, nil
@@ -197,31 +201,27 @@ func createSeshEvent(reqCtx context.Context, guildID int64, input any) (template
 func deleteSeshEvent(reqCtx context.Context, guildID int64, messageIDOrLink any) (bool, error) {
 	messageID, err := parseSeshEventMessageID(messageIDOrLink, guildID)
 	if err != nil {
-		return false, logSeshError(guildID, "delete", "", err)
+		return false, logSeshError(guildID, "delete", err)
 	}
 	token, err := seshTokenForGuild(guildID)
 	if err != nil {
-		return false, logSeshError(guildID, "delete", "", err)
+		return false, logSeshError(guildID, "delete", err)
 	}
 	if err := takeSeshRequestSlot(guildID); err != nil {
-		return false, logSeshError(guildID, "delete", "", err)
+		return false, logSeshError(guildID, "delete", err)
 	}
 
 	endpoint := seshAPIBaseURL + "/events/" + url.PathEscape(messageID)
 	if err := deleteSeshEventRequest(reqCtx, seshHTTPClient, endpoint, token); err != nil {
-		return false, logSeshError(guildID, "delete", "", err)
+		return false, logSeshError(guildID, "delete", err)
 	}
 	return true, nil
 }
 
-// logSeshError records a failure with the guild and template for debugging and
-// returns the error unchanged. Neither tokens nor request bodies are logged.
-func logSeshError(guildID int64, operation, templateName string, err error) error {
-	entry := logger.WithField("guild", guildID).WithField("sesh_operation", operation)
-	if templateName != "" {
-		entry = entry.WithField("sesh_template", templateName)
-	}
-	entry.Warn("Sesh function failed: ", err)
+// logSeshError records a failure with the guild for debugging and returns the
+// error unchanged. Neither tokens nor request bodies are logged.
+func logSeshError(guildID int64, operation string, err error) error {
+	logger.WithField("guild", guildID).WithField("sesh_operation", operation).Warn("Sesh function failed: ", err)
 	return err
 }
 
@@ -332,77 +332,58 @@ func seshTokenForGuild(guildID int64) (string, error) {
 // Request building
 // ---------------------------------------------------------------------------
 
-// encodeSeshCreateEventRequest turns the custom-command sdict (optionally
-// merged over a server template) into the JSON body for POST /api/v1/events.
-// It also returns the template name (if any) for logging, even on error.
-func encodeSeshCreateEventRequest(guildID int64, input any) ([]byte, string, error) {
+// encodeSeshCreateEventRequest turns the custom-command sdict into the JSON
+// body for POST /api/v1/events.
+func encodeSeshCreateEventRequest(input any) ([]byte, error) {
 	const notObject = "createSeshEvent expects an sdict (or another JSON object) as its only argument"
 
 	prepared, err := prepareSeshInput(input, 0)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if _, ok := prepared.(map[string]any); !ok {
-		return nil, "", errors.New(notObject)
+		return nil, errors.New(notObject)
 	}
 	inputJSON, err := json.Marshal(prepared)
 	if err != nil {
-		return nil, "", fmt.Errorf("could not encode createSeshEvent arguments: %w", err)
+		return nil, fmt.Errorf("could not encode createSeshEvent arguments: %w", err)
 	}
 	args, err := decodeJSONObject(inputJSON, notObject)
 	if err != nil {
-		return nil, "", err
-	}
-
-	// Load the file-backed server template first, then recursively merge the
-	// custom-command arguments over it. Command values take precedence.
-	templateName := ""
-	if rawTemplateName, exists := args["template"]; exists {
-		name, ok := rawTemplateName.(string)
-		if !ok || strings.TrimSpace(name) == "" {
-			return nil, "", errors.New(`createSeshEvent field "template" must be a non-empty template name`)
-		}
-		templateName = strings.TrimSpace(name)
-		templateValues, err := loadSeshEventTemplate(guildID, templateName)
-		if err != nil {
-			return nil, templateName, err
-		}
-		delete(args, "template")
-		mergeSeshMaps(templateValues, args)
-		args = templateValues
+		return nil, err
 	}
 
 	if err := normalizeSeshCreateEventArguments(args); err != nil {
-		return nil, templateName, err
+		return nil, err
 	}
 	for field := range args {
 		if _, ok := seshCreateEventFields[field]; !ok {
-			return nil, templateName, fmt.Errorf("unsupported Sesh create-event field %q", field)
+			return nil, fmt.Errorf("unsupported Sesh create-event field %q", field)
 		}
 	}
 
 	for _, required := range []string{"name", "start_time", "channel_id"} {
 		raw, ok := args[required]
 		if !ok {
-			return nil, templateName, fmt.Errorf("Sesh create-event request is missing required field %q", required)
+			return nil, fmt.Errorf("Sesh create-event request is missing required field %q", required)
 		}
 		value, ok := raw.(string)
 		if !ok || strings.TrimSpace(value) == "" {
-			return nil, templateName, fmt.Errorf("Sesh create-event field %q must be a non-empty string (start_time may be a time.Time)", required)
+			return nil, fmt.Errorf("Sesh create-event field %q must be a non-empty string (start_time may be a time.Time)", required)
 		}
 		if required == "name" && utf8.RuneCountInString(value) > 256 {
-			return nil, templateName, errors.New("Sesh event name cannot exceed 256 characters")
+			return nil, errors.New("Sesh event name cannot exceed 256 characters")
 		}
 	}
 
 	body, err := json.Marshal(args)
 	if err != nil {
-		return nil, templateName, fmt.Errorf("could not encode Sesh event request: %w", err)
+		return nil, fmt.Errorf("could not encode Sesh event request: %w", err)
 	}
 	if len(body) > maxSeshRequestSize {
-		return nil, templateName, fmt.Errorf("Sesh create-event request exceeds %d bytes", maxSeshRequestSize)
+		return nil, fmt.Errorf("Sesh create-event request exceeds %d bytes", maxSeshRequestSize)
 	}
-	return body, templateName, nil
+	return body, nil
 }
 
 // prepareSeshFloat rejects floats too large to hold an exact integer. A Discord
@@ -850,67 +831,6 @@ func formatSeshPlaceholder(name string) (string, error) {
 	return "$" + name, nil
 }
 
-// ---------------------------------------------------------------------------
-// Templates
-// ---------------------------------------------------------------------------
-
-// seshTemplatesRoot returns the directory that holds the template files, one
-// <guild ID>_<name>.json file per template. SESH_TEMPLATES_DIR wins. Otherwise
-// the default location is looked up relative to the working directory and then
-// relative to the executable (the Docker image runs /app/yagpdb with /app as
-// the working directory).
-func seshTemplatesRoot() string {
-	if dir := strings.TrimSpace(os.Getenv(seshTemplatesDirEnv)); dir != "" {
-		return dir
-	}
-	candidates := []string{seshDefaultTemplatesDirectory}
-	if exe, err := os.Executable(); err == nil {
-		candidates = append(candidates, filepath.Join(filepath.Dir(exe), seshDefaultTemplatesDirectory))
-	}
-	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-			return candidate
-		}
-	}
-	return candidates[0]
-}
-
-func loadSeshEventTemplate(guildID int64, templateName string) (map[string]any, error) {
-	if guildID <= 0 {
-		return nil, errors.New("cannot load a Sesh template without a valid guild ID")
-	}
-	templateName = strings.TrimSpace(templateName)
-	if !seshTemplateNameRE.MatchString(templateName) {
-		return nil, fmt.Errorf("invalid Sesh template name %q; use camelCase: 1-64 letters and numbers, starting with a lowercase letter", templateName)
-	}
-
-	root := seshTemplatesRoot()
-	path := filepath.Join(root, strconv.FormatInt(guildID, 10)+"_"+templateName+".json")
-	file, err := os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			if _, statErr := os.Stat(root); statErr != nil {
-				logger.WithField("guild", guildID).Errorf("Sesh templates directory %q is not available: %v (set %s or mount the templates there)", root, statErr, seshTemplatesDirEnv)
-				return nil, errors.New("Sesh templates are not available on this bot host; ask the bot owner to set them up")
-			}
-			return nil, fmt.Errorf("Sesh template %q was not found for this server", templateName)
-		}
-		logger.WithField("guild", guildID).Errorf("could not open Sesh template %q: %v", path, err)
-		return nil, fmt.Errorf("could not read Sesh template %q", templateName)
-	}
-	defer file.Close()
-
-	data, err := io.ReadAll(io.LimitReader(file, maxSeshTemplateSize+1))
-	if err != nil {
-		logger.WithField("guild", guildID).Errorf("could not read Sesh template %q: %v", path, err)
-		return nil, fmt.Errorf("could not read Sesh template %q", templateName)
-	}
-	if len(data) > maxSeshTemplateSize {
-		return nil, fmt.Errorf("Sesh template %q exceeds %d bytes", templateName, maxSeshTemplateSize)
-	}
-	return decodeJSONObject(data, fmt.Sprintf("Sesh template %q must contain a JSON object", templateName))
-}
-
 func decodeJSONObject(data []byte, errorMessage string) (map[string]any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -929,20 +849,6 @@ func decodeJSONObject(data []byte, errorMessage string) (map[string]any, error) 
 		return nil, fmt.Errorf("%s: %w", errorMessage, err)
 	}
 	return value, nil
-}
-
-// mergeSeshMaps recursively merges overrides into destination. Maps are merged
-// key by key; every other value type (including slices) is replaced.
-func mergeSeshMaps(destination, overrides map[string]any) {
-	for key, override := range overrides {
-		if baseMap, ok := destination[key].(map[string]any); ok {
-			if overrideMap, ok := override.(map[string]any); ok {
-				mergeSeshMaps(baseMap, overrideMap)
-				continue
-			}
-		}
-		destination[key] = override
-	}
 }
 
 // toTemplateValue converts decoded JSON into types that behave naturally in

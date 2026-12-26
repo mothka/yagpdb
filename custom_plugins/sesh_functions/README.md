@@ -1,9 +1,9 @@
 # Sesh custom-command functions for YAGPDB
 
-Two YAGPDB template functions:
+Three YAGPDB template functions:
 
-- `createSeshEvent` – create a Sesh event from an `sdict`, optionally on top of a
-  per-server JSON template.
+- `createSeshEvent` – create a Sesh event from an `sdict`.
+- `listSeshEvents` – list events with links to their RSVP messages.
 - `deleteSeshEvent` – delete a Sesh event by Discord message ID or message link.
 
 Sesh posts and deletes the event messages. YAGPDB only calls the Sesh API.
@@ -17,10 +17,9 @@ custom_plugins/
   sesh_functions/
     sesh.go
     sesh_test.go
+    list.go
+    list_test.go
     README.md
-    templates/
-      README.md
-      SERVER_ID_HERE_weeklyGameNight.json
 ```
 
 `cmd/yagpdb/custom_plugins.go` keeps calling `custom_plugins.RegisterPlugins()`.
@@ -46,7 +45,7 @@ Never put tokens in templates or custom commands.
 
 ## Request budget and error behaviour
 
-- **50 Sesh requests per minute per guild** (creates and deletes together),
+- **50 Sesh requests per minute per guild** (creates, deletes and list pages together),
   enforced in memory by the bot process before anything is sent. Sesh's own
   write limit is 60 per minute; this stays below it. Rejected calls tell the
   author how many seconds to wait. Calls that fail validation do not use budget.
@@ -59,8 +58,8 @@ Never put tokens in templates or custom commands.
 - Creates are never retried. After a timeout or network error the message says
   the event may still have been created; check the channel before running the
   command again.
-- Redirects are not followed, and request/response/template sizes are limited.
-- Failures are logged with the guild ID, operation and template name.
+- Redirects are not followed, and request and response sizes are limited.
+- Failures are logged with the guild ID and operation.
 
 ## `createSeshEvent`
 
@@ -141,9 +140,11 @@ that, so it is not pre-checked here.
 
 ### Sesh placeholders
 
-Sesh expands `$`-placeholders when it delivers the message. YAGPDB uses `$` for
-its own variables, so use these functions; each returns the literal Sesh token
-(YAGPDB does not re-parse returned strings).
+Sesh expands `$`-placeholders when it delivers the message. These functions each
+return the literal Sesh token
+(YAGPDB does not re-parse returned strings). A quoted string such as
+`"$EventName"` works just as well, because templates do not expand `$` inside
+strings.
 
 | Function               | Emits               | Source                           |
 | ---------------------- | ------------------- | -------------------------------- |
@@ -165,8 +166,7 @@ listed use `seshPlaceholder "Name"` (returns `$Name`; no code change needed).
 
 Sesh supports placeholders in **notifications**, **event thread titles**
 (`thread_settings.name`) and **native-event descriptions**
-(`native_event_data.custom_description`). In JSON templates write the `$` tokens
-directly as plain strings.
+(`native_event_data.custom_description`). 
 
 ### Native Discord scheduled events
 
@@ -190,38 +190,29 @@ When `true`, `native_event_data` is required and validated:
 - `custom_description`: max 1000 characters. `image_url`: absolute http(s) URL.
 - Other keys are rejected.
 
-## Server templates
+## `listSeshEvents`
 
-See `templates/README.md`. Each template is its own file named
-`<guildID>_<name>.json` (for example `123456789012345678_weeklyGameNight.json`),
-and all files live together in the templates folder. Template names use
-camelCase: letters and digits only, starting with a lowercase letter, 1-64
-characters.
+Returns a cslice of event sdicts, earliest first. With no argument it returns
+only upcoming events.
 
-Select one with `"template" "weeklyGameNight"`; template values are defaults and
-command values override them (nested objects merge, slices are replaced).
-
-### Where templates live
-
-Resolution order: `SESH_TEMPLATES_DIR`, else `custom_plugins/sesh_functions/templates`
-relative to the working directory, else the same path next to the executable.
-Templates are read on every call, so edits apply without a restart.
-
-**Docker:** the image copies the repository's templates into
-`/app/custom_plugins/sesh_functions/templates` (the container's working
-directory), so the default works. To edit without rebuilding, mount a host
-folder over it:
-
-```yaml
-services:
-  bot:
-    volumes:
-      - ./sesh_templates:/app/custom_plugins/sesh_functions/templates
-    # or: mount anywhere and set SESH_TEMPLATES_DIR=/data/sesh_templates in app.env
+```gotemplate
+{{ range listSeshEvents }}
+[{{ .title }}]({{ .link }}) <t:{{ .start_time.Unix }}:F>
+{{ end }}
+{{ $past := listSeshEvents (sdict "status" "completed" "channel_id" .Channel.ID "title_regex" "(?i)game") }}
 ```
 
-If the directory is missing, authors get "templates are not available on this
-bot host" and the log names the directory that was checked.
+| Filter                          | Meaning                                                  |
+| ------------------------------- | -------------------------------------------------------- |
+| `status`                        | `upcoming` (default), `completed` (ended) or `all`.      |
+| `channel_id`                    | Only events posted in this channel.                      |
+| `title_regex`                   | Same regex syntax as `reFind`; matches anywhere.         |
+| `start_after`, `start_before`   | A `time.Time` or RFC 3339 string.                        |
+
+Each event has Sesh's fields plus `title` and `link`. `start_time` and
+`end_time` are `time.Time` values. Events in progress appear only with `all`.
+Web-only events are left out because they have no message to link to. Every 100
+events costs one request; more than 1,000 matching the dates is an error.
 
 ## `deleteSeshEvent`
 

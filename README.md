@@ -13,7 +13,7 @@ This branch takes the `naturaltime-plugin` branch, moves it all to a `custom_plu
   - Changes how many commands can trigger on one message for premium servers from 5 to 10
 - Adds `custom_plugins/sesh_functions/`
   - Talk to the [Sesh API](https://sesh.fyi/manual/#api_and_webhooks) with YAGPDB custom commands
-  - Use Sesh Event templates in custom commands too: `sesh_functions/templates/`
+  - Create, list and delete events
   - Supports multiple servers
 
 ## Sesh functionality
@@ -21,10 +21,6 @@ https://sesh.fyi is an event bot for discord with lifetime premium plans for pur
 If you have a Sesh API key, you can now use YAGPDB's custom commands to make events with Sesh.
 
 **How to make sesh events with custom commands:** [Read this](https://github.com/mothka/yagpdb/tree/custom/custom_plugins/sesh_functions).
-
-**How to make event templates for use in custom commands:** [Read this](https://github.com/mothka/yagpdb/tree/custom/custom_plugins/sesh_functions/templates).
-
-Note: if the Sesh API ever changes to allow for the usage of the actual Sesh event templates, the way I do it now with files will be retired and no longer supported.
 
 ----
 

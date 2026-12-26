@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +36,7 @@ func testToken(guildID int64) string {
 type seshCall struct {
 	method string
 	path   string
+	query  string
 	header http.Header
 	body   []byte
 }
@@ -70,8 +69,7 @@ func createdResponse(w http.ResponseWriter, _ *http.Request) {
 }
 
 // useSeshServer points the plugin at a local test server and gives the test
-// isolated globals: a guild token, a fresh rate limiter and an empty template
-// directory. A nil handler answers 201 with an event.
+// isolated globals: a guild token and a fresh rate limiter. A nil handler answers 201 with an event.
 func useSeshServer(t *testing.T, handler http.HandlerFunc) *seshTestServer {
 	t.Helper()
 	if handler == nil {
@@ -82,7 +80,7 @@ func useSeshServer(t *testing.T, handler http.HandlerFunc) *seshTestServer {
 		body := new(bytes.Buffer)
 		_, _ = body.ReadFrom(r.Body)
 		srv.mu.Lock()
-		srv.calls = append(srv.calls, seshCall{r.Method, r.URL.Path, r.Header.Clone(), body.Bytes()})
+		srv.calls = append(srv.calls, seshCall{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Clone(), body.Bytes()})
 		srv.mu.Unlock()
 		handler(w, r)
 	}))
@@ -97,7 +95,6 @@ func useSeshServer(t *testing.T, handler http.HandlerFunc) *seshTestServer {
 
 	t.Setenv("SESH_API_TOKEN", "")
 	t.Setenv(fmt.Sprintf("SESH_API_TOKEN_%d", testGuildID), testToken(testGuildID))
-	t.Setenv("SESH_TEMPLATES_DIR", t.TempDir())
 	return srv
 }
 
@@ -129,7 +126,7 @@ func baseEvent(extra map[string]any) map[string]any {
 
 func mustEncode(t *testing.T, input map[string]any) map[string]any {
 	t.Helper()
-	body, _, err := encodeSeshCreateEventRequest(testGuildID, input)
+	body, err := encodeSeshCreateEventRequest(input)
 	if err != nil {
 		t.Fatalf("encodeSeshCreateEventRequest returned error: %v", err)
 	}
@@ -138,22 +135,12 @@ func mustEncode(t *testing.T, input map[string]any) map[string]any {
 
 func expectEncodeError(t *testing.T, input map[string]any, wantSubstring string) {
 	t.Helper()
-	_, _, err := encodeSeshCreateEventRequest(testGuildID, input)
+	_, err := encodeSeshCreateEventRequest(input)
 	if err == nil {
 		t.Fatalf("expected an error containing %q, got nil", wantSubstring)
 	}
 	if !strings.Contains(err.Error(), wantSubstring) {
 		t.Fatalf("expected error containing %q, got %q", wantSubstring, err.Error())
-	}
-}
-
-func writeTemplate(t *testing.T, root string, guildID int64, name, content string) {
-	t.Helper()
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("%d_%s.json", guildID, name)), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -365,7 +352,7 @@ func TestUnsupportedAndNonObjectInput(t *testing.T) {
 	expectEncodeError(t, baseEvent(map[string]any{"templat": "x"}), "unsupported Sesh create-event field")
 	expectEncodeError(t, baseEvent(map[string]any{"poll": true}), "unsupported Sesh create-event field")
 	for name, input := range map[string]any{"string": "x", "nil": nil, "number": 5, "slice": []any{1}} {
-		if _, _, err := encodeSeshCreateEventRequest(testGuildID, input); err == nil || !strings.Contains(err.Error(), "expects an sdict") {
+		if _, err := encodeSeshCreateEventRequest(input); err == nil || !strings.Contains(err.Error(), "expects an sdict") {
 			t.Errorf("%s input: expected an sdict error, got %v", name, err)
 		}
 	}
@@ -381,9 +368,8 @@ func TestRequestSizeLimit(t *testing.T) {
 	expectEncodeError(t, baseEvent(map[string]any{"description": strings.Repeat("a", maxSeshRequestSize)}), "exceeds")
 }
 
-func TestTemplateKeyMustBeAString(t *testing.T) {
-	expectEncodeError(t, baseEvent(map[string]any{"template": 5}), "non-empty template name")
-	expectEncodeError(t, baseEvent(map[string]any{"template": " "}), "non-empty template name")
+func TestServerTemplatesAreNoLongerSupported(t *testing.T) {
+	expectEncodeError(t, baseEvent(map[string]any{"template": "weeklyGameNight"}), `unsupported Sesh create-event field "template"`)
 }
 
 // ---------------------------------------------------------------------------
@@ -685,227 +671,6 @@ func TestNativeEventValidation(t *testing.T) {
 		loc("stage_channel", "333333333333333333"), loc("elsewhere", "Community centre"),
 	} {
 		mustEncode(t, mirror(valid))
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Server templates
-// ---------------------------------------------------------------------------
-
-func TestTemplateDefaultsAndOverrides(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("SESH_TEMPLATES_DIR", root)
-	writeTemplate(t, root, testGuildID, "weekly", `{
-		"name":"Template Name","channel_id":"111111111111111111","duration":7200,
-		"native_event_data":{"location":{"type":"event_link"},"custom_description":"Default"},
-		"custom_notifications":[{"fire_before":3600,"message_title":"Template"},{"fire_before":60,"message_title":"Template 2"}],
-		"mirror_to_native_event":true}`)
-
-	decoded := mustEncode(t, map[string]any{
-		"template":   "weekly",
-		"name":       "Command Override",
-		"start_time": testStart,
-		"native_event_data": map[string]any{
-			"custom_description": "Command description",
-		},
-		"custom_notifications": []any{map[string]any{"fire_before": 120, "message_title": "Command"}},
-	})
-	if decoded["name"] != "Command Override" {
-		t.Fatalf("name = %#v", decoded["name"])
-	}
-	if decoded["channel_id"] != "111111111111111111" {
-		t.Fatalf("template default channel_id was not used: %#v", decoded["channel_id"])
-	}
-	if got := number(t, decoded["duration"]); got != "7200000" {
-		t.Fatalf("template duration (seconds) should be converted exactly once, got %s", got)
-	}
-	native := decoded["native_event_data"].(map[string]any)
-	if native["custom_description"] != "Command description" {
-		t.Fatalf("nested command override was not applied: %#v", native)
-	}
-	if native["location"].(map[string]any)["type"] != "event_link" {
-		t.Fatalf("nested template default was not retained: %#v", native)
-	}
-	reminders := decoded["server_reminders"].([]any)
-	if len(reminders) != 1 || reminders[0].(map[string]any)["message_title"] != "Command" {
-		t.Fatalf("slices must be replaced, not merged: %#v", reminders)
-	}
-}
-
-func TestCommandCanTurnOffMirroringThatATemplateEnables(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("SESH_TEMPLATES_DIR", root)
-	writeTemplate(t, root, testGuildID, "mirrored", `{"name":"N","channel_id":"111111111111111111","mirror_to_native_event":true,"native_event_data":{"location":{"type":"event_link"}}}`)
-	decoded := mustEncode(t, map[string]any{"template": "mirrored", "start_time": testStart, "mirror_to_native_event": false})
-	if _, exists := decoded["native_event_data"]; exists {
-		t.Fatal("native_event_data must be dropped when the command sets mirror_to_native_event to false")
-	}
-}
-
-func TestTemplatesAreIsolatedByGuild(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("SESH_TEMPLATES_DIR", root)
-	const guildA, guildB int64 = 111111111111111111, 222222222222222222
-	writeTemplate(t, root, guildA, "secret", `{"name":"Guild A only","channel_id":"111111111111111111"}`)
-	writeTemplate(t, root, guildB, "other", `{"name":"Guild B","channel_id":"222222222222222222"}`)
-
-	if body, _, err := encodeSeshCreateEventRequest(guildA, map[string]any{"template": "secret", "start_time": testStart}); err != nil || !strings.Contains(string(body), "Guild A only") {
-		t.Fatalf("guild A could not use its own template: %v", err)
-	}
-	_, _, err := encodeSeshCreateEventRequest(guildB, map[string]any{"template": "secret", "start_time": testStart})
-	if err == nil || !strings.Contains(err.Error(), "was not found for this server") {
-		t.Fatalf("guild B must not see guild A's template, got %v", err)
-	}
-	if strings.Contains(err.Error(), root) {
-		t.Fatalf("the error must not reveal the server's file path: %v", err)
-	}
-}
-
-func TestEachTemplateIsItsOwnFileNamedWithTheGuildID(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("SESH_TEMPLATES_DIR", root)
-	writeTemplate(t, root, testGuildID, "weeklyGameNight", `{"name":"Weekly","channel_id":"111111111111111111"}`)
-	writeTemplate(t, root, testGuildID, "movieNight", `{"name":"Movie","channel_id":"111111111111111111"}`)
-
-	for _, file := range []string{fmt.Sprintf("%d_weeklyGameNight.json", testGuildID), fmt.Sprintf("%d_movieNight.json", testGuildID)} {
-		if _, err := os.Stat(filepath.Join(root, file)); err != nil {
-			t.Fatalf("expected a flat template file %s: %v", file, err)
-		}
-	}
-	if got := mustEncode(t, map[string]any{"template": "weeklyGameNight", "start_time": testStart})["name"]; got != "Weekly" {
-		t.Fatalf("name = %v", got)
-	}
-	if got := mustEncode(t, map[string]any{"template": "movieNight", "start_time": testStart})["name"]; got != "Movie" {
-		t.Fatalf("name = %v", got)
-	}
-}
-
-func TestTemplateNamesRejectTraversalAndUnsafeNames(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("SESH_TEMPLATES_DIR", root)
-	// A file next to the template files that a traversal name such as ../escape
-	// would try to reach.
-	if err := os.WriteFile(filepath.Join(root, "escape.json"), []byte(`{"name":"escaped"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{
-		"../escape", "..", ".", "a/b", `a\b`, "/etc/passwd", "../../etc/passwd", ".hidden", "name.json", "with space",
-		"", "  ", "nul\x00byte", strings.Repeat("a", 65), "..%2fescape", "ünïcode", "-leading",
-		// Not camelCase: underscores, hyphens and a leading capital or digit.
-		"weekly_game_night", "movie-night", "Weekly", "1weekly",
-	} {
-		_, err := loadSeshEventTemplate(testGuildID, name)
-		if err == nil || !strings.Contains(err.Error(), "invalid Sesh template name") {
-			t.Errorf("template name %q should be rejected as invalid, got %v", name, err)
-		}
-	}
-	for _, name := range []string{"a", "weeklyGameNight", "movieNight", "a1B2", strings.Repeat("a", 64)} {
-		if !seshTemplateNameRE.MatchString(name) {
-			t.Errorf("template name %q should be valid", name)
-		}
-	}
-	if _, err := loadSeshEventTemplate(0, "weekly"); err == nil {
-		t.Error("a zero guild ID must be rejected")
-	}
-}
-
-func TestMissingTemplateAndMissingTemplateDirectoryErrors(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("SESH_TEMPLATES_DIR", root)
-	_, err := loadSeshEventTemplate(testGuildID, "nope")
-	if err == nil || !strings.Contains(err.Error(), `"nope" was not found for this server`) {
-		t.Fatalf("unexpected missing-template error: %v", err)
-	}
-
-	t.Setenv("SESH_TEMPLATES_DIR", filepath.Join(root, "does-not-exist"))
-	_, err = loadSeshEventTemplate(testGuildID, "nope")
-	if err == nil || !strings.Contains(err.Error(), "not available on this bot host") {
-		t.Fatalf("a missing templates directory should be reported as a host problem: %v", err)
-	}
-	if strings.Contains(err.Error(), "does-not-exist") {
-		t.Fatalf("the error must not reveal the server's file path: %v", err)
-	}
-}
-
-func TestBrokenTemplateFiles(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("SESH_TEMPLATES_DIR", root)
-	writeTemplate(t, root, testGuildID, "badjson", `{"name": `)
-	writeTemplate(t, root, testGuildID, "array", `[1,2]`)
-	writeTemplate(t, root, testGuildID, "null", `null`)
-	writeTemplate(t, root, testGuildID, "trailing", `{"name":"x"} {"name":"y"}`)
-	writeTemplate(t, root, testGuildID, "huge", `{"description":"`+strings.Repeat("a", maxSeshTemplateSize)+`"}`)
-	writeTemplate(t, root, testGuildID, "unknownfield", `{"name":"x","channel_id":"1","bogus":true}`)
-
-	for _, name := range []string{"badjson", "array", "null", "trailing"} {
-		if _, err := loadSeshEventTemplate(testGuildID, name); err == nil || !strings.Contains(err.Error(), "must contain a JSON object") {
-			t.Errorf("template %q: expected a JSON object error, got %v", name, err)
-		}
-	}
-	if _, err := loadSeshEventTemplate(testGuildID, "huge"); err == nil || !strings.Contains(err.Error(), "exceeds") {
-		t.Errorf("oversized template: got %v", err)
-	}
-	expectEncodeError(t, map[string]any{"template": "unknownfield", "start_time": testStart}, "unsupported Sesh create-event field")
-}
-
-func TestTemplateDirectoryResolution(t *testing.T) {
-	t.Run("environment variable wins", func(t *testing.T) {
-		t.Setenv("SESH_TEMPLATES_DIR", "/custom/templates")
-		if got := seshTemplatesRoot(); got != "/custom/templates" {
-			t.Fatalf("root = %q", got)
-		}
-	})
-	t.Run("default is found relative to the working directory", func(t *testing.T) {
-		t.Setenv("SESH_TEMPLATES_DIR", "")
-		work := t.TempDir()
-		root := filepath.Join(work, seshDefaultTemplatesDirectory)
-		writeTemplate(t, root, testGuildID, "weekly", `{"name":"From default dir","channel_id":"111111111111111111"}`)
-		t.Chdir(work)
-		body, _, err := encodeSeshCreateEventRequest(testGuildID, map[string]any{"template": "weekly", "start_time": testStart})
-		if err != nil || !strings.Contains(string(body), "From default dir") {
-			t.Fatalf("default templates directory was not used: %v", err)
-		}
-	})
-}
-
-func TestTemplatesAreReadAtCallTime(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("SESH_TEMPLATES_DIR", root)
-	writeTemplate(t, root, testGuildID, "live", `{"name":"v1","channel_id":"111111111111111111"}`)
-	if got := mustEncode(t, map[string]any{"template": "live", "start_time": testStart})["name"]; got != "v1" {
-		t.Fatalf("name = %v", got)
-	}
-	writeTemplate(t, root, testGuildID, "live", `{"name":"v2","channel_id":"111111111111111111"}`)
-	if got := mustEncode(t, map[string]any{"template": "live", "start_time": testStart})["name"]; got != "v2" {
-		t.Fatalf("edited template was not picked up without a restart: %v", got)
-	}
-}
-
-func TestShippedExampleTemplateProducesAValidRequest(t *testing.T) {
-	example, err := os.ReadFile(filepath.Join("templates", "SERVER_ID_HERE_weeklyGameNight.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	t.Setenv("SESH_TEMPLATES_DIR", root)
-	writeTemplate(t, root, testGuildID, "weeklyGameNight", string(example))
-
-	decoded := mustEncode(t, map[string]any{"template": "weeklyGameNight", "start_time": testStart})
-	if got := number(t, decoded["duration"]); got != "7200000" {
-		t.Errorf("duration = %s", got)
-	}
-	if got := number(t, decoded["rsvp_lock_before_ms"]); got != "3600000" {
-		t.Errorf("rsvp_lock_before_ms = %s", got)
-	}
-	reminder := decoded["server_reminders"].([]any)[0].(map[string]any)
-	if got := number(t, reminder["fire_before_ms"]); got != "3600000" {
-		t.Errorf("fire_before_ms = %s", got)
-	}
-	if reminder["message_title"] != "$EventName starts in one hour" {
-		t.Errorf("literal placeholder in the JSON template was altered: %v", reminder["message_title"])
-	}
-	if _, ok := decoded["native_event_data"].(map[string]any); !ok {
-		t.Error("the example template should mirror to a native event")
 	}
 }
 
