@@ -165,6 +165,11 @@ func createSeshEvent(reqCtx context.Context, guildID int64, input any) (template
 		return nil, logSeshError(guildID, "create", err)
 	}
 	result, _ := toTemplateValue(data).(templates.SDict)
+	id, _ := data["id"].(string)
+	channelID, _ := data["channel_id"].(string)
+	if id != "" && channelID != "" {
+		result["link"] = fmt.Sprintf("https://discord.com/channels/%d/%s/%s", guildID, channelID, id)
+	}
 	return result, nil
 }
 
