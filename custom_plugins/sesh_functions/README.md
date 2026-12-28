@@ -143,8 +143,10 @@ notifications, thread titles and native-event descriptions. Known:
 
 ## `getSeshEvent`
 
+Returns an empty sdict if the event isn't found:
+
 ```gotemplate
-{{ $event := getSeshEvent "MESSAGE_ID_OR_LINK" }}
+{{ if $event }}{{ $event.title }}{{ else }}Event not found.{{ end }}
 ```
 
 ## `updateSeshEvent`

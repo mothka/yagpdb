@@ -229,6 +229,10 @@ func seshEventRequest(reqCtx context.Context, guildID int64, method string, mess
 		}
 		return nil, err
 	}
+	// A missing event is not an error for getSeshEvent.
+	if method == http.MethodGet && result.status == http.StatusNotFound {
+		return templates.SDict{}, nil
+	}
 	if result.status < http.StatusOK || result.status >= http.StatusMultipleChoices {
 		return nil, seshAPIResponseError(result)
 	}
