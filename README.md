@@ -10,7 +10,7 @@ Details changes that are in the core.
 
 ## `custom_plugins/` folder
 
-### naturaltime
+### `naturaltime` folder
 
 **Adds a new function: `parseNaturalTime`**
 
@@ -26,11 +26,11 @@ Accepts:
 - 4 digit years
 - unix timestamps and discord timestamp format (<t:12345>)
 
-### sesh_functions
+### `sesh_functions` folder
 
 **Integrates custom commands with the [Sesh API](https://sesh.fyi/manual/#api_and_webhooks)**
 
-  - Create, list, and delete events
+  - Create, list, edit, and delete events
   - RSVP users
   - Supports multiple servers
 
@@ -39,12 +39,14 @@ If you have a Sesh API key, you can now use YAGPDB's custom commands to make eve
 
 **How to make sesh events with custom commands:** [Read this](https://github.com/mothka/yagpdb/tree/custom/custom_plugins/sesh_functions).
 
-### sesh_watch
+### `sesh_watch` folder
 
 **Allows Sesh to trigger certain custom commands.**
 
 Add `SESH_BOT_ID` to app.env. Any custom command with `{{/* watchSesh */}}` on its own line will trigger on messages made from the Sesh bot.     
 *Will not trigger when Sesh uses a webhook to post (by design).*
+
+Also adds `.SeshUser` user object for use in custom commands, like how `.BotUser` works for YAGPDB.
 
 ----
 
