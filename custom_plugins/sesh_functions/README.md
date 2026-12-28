@@ -46,6 +46,17 @@ server" error. The exact variable name and the reason are written to the bot's
 log. Tokens and request bodies are never logged or put in error messages.
 Never put tokens in templates or custom commands.
 
+## Let certain custom commands be triggered by Sesh messages
+
+Any custom command with `{{/* watchSesh */}}` on its own line will trigger on messages made from the Sesh bot.     
+*Will not work when Sesh uses a webhook to post (by design).*
+
+Add Sesh's bot ID to the process environment (`app.env` for Docker):
+
+```sh
+SESH_BOT_ID='123456'
+```
+
 ## Request budget and error behaviour
 
 - **50 Sesh requests per minute per guild** (creates, deletes, list pages and RSVPs together),
@@ -209,12 +220,12 @@ only upcoming events.
 {{ $past := listSeshEvents (sdict "status" "completed" "channel_id" .Channel.ID "title_regex" "(?i)game") }}
 ```
 
-| Filter                          | Meaning                                                  |
-| ------------------------------- | -------------------------------------------------------- |
-| `status`                        | `upcoming` (default), `completed` (ended) or `all`.      |
-| `channel_id`                    | Only events posted in this channel.                      |
-| `title_regex`                   | Same regex syntax as `reFind`; matches anywhere.         |
-| `start_after`, `start_before`   | A `time.Time` or RFC 3339 string.                        |
+| Filter                        | Meaning                                             |
+| ----------------------------- | --------------------------------------------------- |
+| `status`                      | `upcoming` (default), `completed` (ended) or `all`. |
+| `channel_id`                  | Only events posted in this channel.                 |
+| `title_regex`                 | Same regex syntax as `reFind`; matches anywhere.    |
+| `start_after`, `start_before` | A `time.Time` or RFC 3339 string.                   |
 
 Each event has Sesh's fields plus `title` and `link`. `start_time` and
 `end_time` are `time.Time` values. Events in progress appear only with `all`.

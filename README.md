@@ -1,26 +1,50 @@
 # Difference from main YAGPDB
+
 Notice: All additions were essentially vibe-coded. But I use these for my own discord servers so they at least work (for me).
 
-This branch takes the `naturaltime-plugin` branch, moves it all to a `custom_plugins/naturaltime` folder, and additionally:
+## `custom_changes/` folder
+Details changes that are in the core.
 
-- Improves `parseNaturalTime` function / `when` by:
-  - Assuming the date should be in the future (an event for "January 4" made in December makes an event next year instead of the beginning of this year)
-  - Accepting 4 digit years as part of the input
-  - Accepting unix timestamps for input
-  - (Hopefully this will be officially supported by `when` soon: https://github.com/olebedev/when/issues/29 )
-- Adds `custom_changes/`:
   - Changes premium execCC stack depth from 2 to 5
   - Changes how many commands can trigger on one message for premium servers from 5 to 10
-- Adds `custom_plugins/sesh_functions/`
-  - Talk to the [Sesh API](https://sesh.fyi/manual/#api_and_webhooks) with YAGPDB custom commands
-  - Create, list and delete events, and RSVP users
+
+## `custom_plugins/` folder
+
+### naturaltime
+
+**Adds a new function: `parseNaturalTime`**
+
+Provide an english "natural" time and date like "tomorrow at 3pm pst". This will convert it into `time.Time` in custom commands.    
+Uses [when](https://github.com/olebedev/when) (included with base YAGPDB) with some customizations and a custom timezones.json list of accepted timezone abbreviations.     
+Automatically assumes date should be in the future when it's ambiguous (which will [hopefully will be official soon](https://github.com/olebedev/when/issues/29)).
+
+syntax: `{{$time := parseNaturalTime "3 dec at 4pm utc-5"}}`
+
+Accepts:    
+- UTC and GMT offsets
+- PT, ET, CT, and MT which automatically respect daylight savings time
+- 4 digit years
+- unix timestamps and discord timestamp format (<t:12345>)
+
+### sesh_functions
+
+**Integrates custom commands with the [Sesh API](https://sesh.fyi/manual/#api_and_webhooks)**
+
+  - Create, list, and delete events
+  - RSVP users
   - Supports multiple servers
 
-## Sesh functionality
 https://sesh.fyi is an event bot for discord with lifetime premium plans for purchase. The "Pro" tier includes access to the Sesh API.    
-If you have a Sesh API key, you can now use YAGPDB's custom commands to make events with Sesh.
+If you have a Sesh API key, you can now use YAGPDB's custom commands to make events with Sesh. This plugin supports multiple servers and API keys.
 
 **How to make sesh events with custom commands:** [Read this](https://github.com/mothka/yagpdb/tree/custom/custom_plugins/sesh_functions).
+
+### sesh_watch
+
+**Allows Sesh to trigger certain custom commands.**
+
+Add `SESH_BOT_ID` to app.env. Any custom command with `{{/* watchSesh */}}` on its own line will trigger on messages made from the Sesh bot.     
+*Will not trigger when Sesh uses a webhook to post (by design).*
 
 ----
 
