@@ -16,6 +16,12 @@ const ChannelPermsMask = ^(discordgo.PermissionAdministrator |
 	discordgo.PermissionKickMembers |
 	discordgo.PermissionBanMembers)
 
+// InteractionPermissions merges the channel permissions discord sends in interactions with the member's server permissions,
+// as server wide actions such as assigning roles are not affected by channel overwrites
+func InteractionPermissions(channelPerms int64, serverPerms int64) int64 {
+	return channelPerms&ChannelPermsMask | serverPerms&^ChannelPermsMask
+}
+
 // CalculatePermissions calculates the full permissions of a user
 func CalculatePermissions(g *GuildState, guildRoles []discordgo.Role, overwrites []discordgo.PermissionOverwrite, memberID int64, roles []int64) (perms int64) {
 	perms = CalculateBasePermissions(g.ID, g.OwnerID, guildRoles, memberID, roles)
@@ -54,6 +60,16 @@ func CalculateBasePermissions(guildID int64, ownerID int64, guildRoles []discord
 
 // ApplyChannelPermissions applies the channel permission overwrites to the input perms
 func ApplyChannelPermissions(perms int64, guildID int64, overwrites []discordgo.PermissionOverwrite, memberID int64, roles []int64) int64 {
+	return applyOverwrites(perms, guildID, overwrites, memberID, roles, ChannelPermsMask)
+}
+
+// ApplyChannelManageRoles applies only the Manage Roles overwrites to the input perms,
+// which in a channel decide if its overwrites can be edited rather than if roles can be assigned
+func ApplyChannelManageRoles(perms int64, guildID int64, overwrites []discordgo.PermissionOverwrite, memberID int64, roles []int64) int64 {
+	return applyOverwrites(perms, guildID, overwrites, memberID, roles, discordgo.PermissionManageRoles)
+}
+
+func applyOverwrites(perms int64, guildID int64, overwrites []discordgo.PermissionOverwrite, memberID int64, roles []int64, mask int64) int64 {
 	if len(overwrites) == 0 {
 		return perms
 	}
@@ -68,8 +84,8 @@ func ApplyChannelPermissions(perms int64, guildID int64, overwrites []discordgo.
 	// Apply @everyone overrides from the channel.
 	for _, overwrite := range overwrites {
 		if guildID == overwrite.ID {
-			perms &= ^int64(overwrite.Deny & ChannelPermsMask)
-			perms |= int64(overwrite.Allow & ChannelPermsMask)
+			perms &= ^int64(overwrite.Deny & mask)
+			perms |= int64(overwrite.Allow & mask)
 			break
 		}
 	}
@@ -81,8 +97,8 @@ func ApplyChannelPermissions(perms int64, guildID int64, overwrites []discordgo.
 	for _, overwrite := range overwrites {
 		for _, roleID := range roles {
 			if overwrite.Type == discordgo.PermissionOverwriteTypeRole && roleID == overwrite.ID {
-				denies |= int64(overwrite.Deny & ChannelPermsMask)
-				allows |= int64(overwrite.Allow & ChannelPermsMask)
+				denies |= int64(overwrite.Deny & mask)
+				allows |= int64(overwrite.Allow & mask)
 				break
 			}
 		}
@@ -93,8 +109,8 @@ func ApplyChannelPermissions(perms int64, guildID int64, overwrites []discordgo.
 
 	for _, overwrite := range overwrites {
 		if overwrite.Type == discordgo.PermissionOverwriteTypeMember && overwrite.ID == memberID {
-			perms &= ^int64(overwrite.Deny & ChannelPermsMask)
-			perms |= int64(overwrite.Allow & ChannelPermsMask)
+			perms &= ^int64(overwrite.Deny & mask)
+			perms |= int64(overwrite.Allow & mask)
 			break
 		}
 	}
